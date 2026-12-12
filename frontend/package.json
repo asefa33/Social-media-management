@@ -1,0 +1,18 @@
+{
+  "dependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "axios": "^1.21.0",
+    "lucide-react": "^1.70.0",
+    "next": "^16.4.5",
+    "postcss": "^8.5.32",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "test:frontend": "node --test tests/socialAccountActions.test.js tests/postManagement.test.js tests/publishedPosts.test.js tests/authSession.test.js tests/scheduling.test.js"
+  }
+}

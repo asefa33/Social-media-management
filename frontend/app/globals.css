@@ -1,0 +1,510 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: #f8fafc;
+  --foreground: #0f172a;
+}
+
+html.dark {
+  color-scheme: dark;
+  --background: #0f172a;
+  --foreground: #f1f5f9;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: Arial, Helvetica, sans-serif;
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+/* Dark Mode form fields */
+html.dark input:not([type="checkbox"]):not([type="radio"]),
+html.dark textarea,
+html.dark select {
+  background-color: #1e293b;
+  color: #f1f5f9;
+  border-color: #475569;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #94a3b8;
+}
+
+/* Dark Mode tables */
+html.dark table {
+  color: #e2e8f0;
+}
+
+html.dark th,
+html.dark td {
+  border-color: #334155;
+}
+
+/* Dark Mode dividers */
+html.dark hr {
+  border-color: #334155;
+}
+
+/* ===================================
+   ADMIN DASHBOARD DARK MODE
+=================================== */
+
+html.dark .dashboard-root {
+  background-color: #020617;
+  color: #e2e8f0;
+}
+
+/* White backgrounds */
+html.dark .dashboard-root .bg-white {
+  background-color: #0f172a;
+}
+
+/* Light backgrounds */
+html.dark .dashboard-root .bg-slate-50 {
+  background-color: #1e293b;
+}
+
+html.dark .dashboard-root .bg-slate-100 {
+  background-color: #1e293b;
+}
+
+/* Text colors */
+html.dark .dashboard-root .text-slate-900 {
+  color: #f8fafc;
+}
+
+html.dark .dashboard-root .text-slate-800 {
+  color: #e2e8f0;
+}
+
+html.dark .dashboard-root .text-slate-700 {
+  color: #cbd5e1;
+}
+
+html.dark .dashboard-root .text-slate-600 {
+  color: #cbd5e1;
+}
+
+html.dark .dashboard-root .text-slate-500 {
+  color: #94a3b8;
+}
+
+html.dark .dashboard-root .text-slate-400 {
+  color: #94a3b8;
+}
+
+/* Borders */
+html.dark .dashboard-root .border-slate-100,
+html.dark .dashboard-root .border-slate-200 {
+  border-color: #334155;
+}
+
+/* Table */
+html.dark .dashboard-root thead {
+  background-color: #1e293b;
+}
+
+html.dark .dashboard-root tbody tr {
+  border-color: #334155;
+}
+
+html.dark .dashboard-root tbody tr:hover {
+  background-color: #1e293b;
+}
+
+/* Hover backgrounds */
+html.dark .dashboard-root .hover\:bg-slate-50:hover,
+html.dark .dashboard-root .hover\:bg-slate-100:hover {
+  background-color: #334155;
+}
+
+/* Inputs */
+html.dark .dashboard-root input:not([type="file"]) {
+  background-color: #1e293b;
+  color: #f8fafc;
+  border-color: #475569;
+}
+
+html.dark .dashboard-root input::placeholder {
+  color: #94a3b8;
+}
+
+/* Profile dropdown and modal */
+html.dark .dashboard-root .shadow-xl {
+  border-color: #334155;
+}
+
+/* Notification items */
+html.dark .dashboard-root .bg-blue-50\/60 {
+  background-color: #172554;
+}
+
+/* Divider */
+html.dark .dashboard-root .divide-slate-100>*+* {
+  border-color: #334155;
+}
+
+/* ===================================
+   ADMIN DASHBOARD LIGHT MODE
+=================================== */
+
+html:not(.dark) .dashboard-root {
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+/* Sidebar and header */
+html:not(.dark) .dashboard-root .bg-slate-900 {
+  background-color: #ffffff;
+}
+
+html:not(.dark) .dashboard-root .bg-slate-800 {
+  background-color: #f1f5f9;
+}
+
+html:not(.dark) .dashboard-root .bg-slate-950 {
+  background-color: #f8fafc;
+}
+
+/* Cards and dropdowns */
+html:not(.dark) .dashboard-root .bg-slate-900\/50,
+html:not(.dark) .dashboard-root .bg-slate-800\/50 {
+  background-color: #f1f5f9;
+}
+
+/* Text */
+html:not(.dark) .dashboard-root .text-white {
+  color: #0f172a;
+}
+
+html:not(.dark) .dashboard-root .text-slate-100 {
+  color: #0f172a;
+}
+
+html:not(.dark) .dashboard-root .text-slate-200 {
+  color: #1e293b;
+}
+
+html:not(.dark) .dashboard-root .text-slate-300 {
+  color: #334155;
+}
+
+html:not(.dark) .dashboard-root .text-slate-400 {
+  color: #64748b;
+}
+
+/* Borders */
+html:not(.dark) .dashboard-root .border-slate-700,
+html:not(.dark) .dashboard-root .border-slate-800,
+html:not(.dark) .dashboard-root .border-slate-700\/50 {
+  border-color: #e2e8f0;
+}
+
+/* Hover */
+html:not(.dark) .dashboard-root .hover\:bg-slate-800:hover,
+html:not(.dark) .dashboard-root .hover\:bg-slate-700:hover {
+  background-color: #e2e8f0;
+}
+
+html:not(.dark) .dashboard-root .hover\:text-white:hover {
+  color: #0f172a;
+}
+
+/* Dividers */
+html:not(.dark) .dashboard-root .divide-slate-700>*+* {
+  border-color: #e2e8f0;
+}
+
+
+/* ===================================
+   ANIMATION FOUNDATION
+=================================== */
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fade-down {
+  from {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes soft-float {
+
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.animate-fade-in {
+  animation: fade-in 0.45s ease-out both;
+}
+
+.animate-fade-up {
+  animation: fade-up 0.5s ease-out both;
+}
+
+.animate-fade-down {
+  animation: fade-down 0.5s ease-out both;
+}
+
+.animate-scale-in {
+  animation: scale-in 0.35s ease-out both;
+}
+
+.animate-slide-in-left {
+  animation: slide-in-left 0.45s ease-out both;
+}
+
+.animate-slide-in-right {
+  animation: slide-in-right 0.45s ease-out both;
+}
+
+.animate-soft-float {
+  animation: soft-float 6s ease-in-out infinite;
+}
+
+.animate-shimmer {
+  background-image: linear-gradient(90deg,
+      rgba(255, 255, 255, 0) 0%,
+      rgba(255, 255, 255, 0.45) 50%,
+      rgba(255, 255, 255, 0) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+
+/* ===================================
+   MARQUEE / TICKER
+=================================== */
+
+.marquee {
+  overflow: hidden;
+  width: 100%;
+}
+
+.marquee-track {
+  display: flex;
+  width: max-content;
+  animation: marquee-left var(--marquee-duration, 30s) linear infinite;
+  will-change: transform;
+}
+
+.marquee-track--right {
+  animation-name: marquee-right;
+}
+
+.marquee:hover .marquee-track,
+.marquee:focus-within .marquee-track {
+  animation-play-state: paused;
+}
+
+.marquee-group {
+  display: flex;
+  align-items: center;
+  gap: 2.5rem;
+  padding-right: 2.5rem;
+}
+
+.marquee-item {
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.marquee-separator {
+  opacity: 0.5;
+}
+
+@media (min-width: 640px) {
+  .marquee-item {
+    font-size: 1rem;
+  }
+}
+
+@keyframes marquee-left {
+  from {
+    transform: translateX(0);
+  }
+
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes marquee-right {
+  from {
+    transform: translateX(-50%);
+  }
+
+  to {
+    transform: translateX(0);
+  }
+}
+
+/* ===================================
+   PAGE TRANSITION
+=================================== */
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.page-transition {
+  animation: page-enter 0.4s ease-out both;
+}
+
+/* ===================================
+   EXIT ANIMATIONS
+=================================== */
+
+@keyframes fade-out {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes scale-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@keyframes slide-up-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+.animate-fade-out {
+  animation: fade-out 0.18s ease-in both;
+}
+
+.animate-scale-out {
+  animation: scale-out 0.18s ease-in both;
+}
+
+.animate-slide-up-out {
+  animation: slide-up-out 0.18s ease-in both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

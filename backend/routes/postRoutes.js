@@ -1,0 +1,139 @@
+﻿const express = require("express");
+const router = express.Router();
+
+const authMiddleware = require("../middleware/authMiddleware");
+const requireCompanyMembership = require("../middleware/requireCompanyMembership");
+const { requireCompanyPermission } = require("../middleware/requireCompanyPermission");
+const {
+  createPost,
+  listPosts,
+  getPost,
+  getPostStats,
+  updatePost,
+  deletePost,
+  archivePost,
+  restorePost,
+  deletePostTelegramMessage,
+  submitPost,
+  approvePost,
+  rejectPost,
+  schedulePost,
+  reschedulePost,
+  cancelSchedule,
+  publishPost,
+} = require("../controllers/postController");
+
+router.post(
+  "/:companyId",
+  authMiddleware,
+  requireCompanyMembership,
+  requireCompanyPermission("posts.create"),
+  createPost
+);
+router.get(
+  "/:companyId",
+  authMiddleware,
+  requireCompanyMembership,
+  requireCompanyPermission("posts.view"),
+  listPosts
+);
+router.get(
+  "/:companyId/stats",
+  authMiddleware,
+  requireCompanyMembership,
+  requireCompanyPermission("posts.view"),
+  getPostStats
+);
+router.get(
+  "/:companyId/:postId",
+  authMiddleware,
+  requireCompanyMembership,
+  requireCompanyPermission("posts.view"),
+  getPost
+);
+router.patch(
+  "/:companyId/:postId",
+  authMiddleware,
+  requireCompanyMembership,
+  requireCompanyPermission("posts.edit"),
+  updatePost
+);
+router.delete(
+  "/:companyId/:postId",
+  authMiddleware,
+  requireCompanyMembership,
+  requireCompanyPermission("posts.delete"),
+  deletePost
+);
+router.delete(
+  "/:companyId/:postId/telegram-message",
+  authMiddleware,
+  requireCompanyMembership,
+  requireCompanyPermission("posts.delete"),
+  deletePostTelegramMessage
+);
+router.post(
+  "/:companyId/:postId/archive",
+  authMiddleware,
+  requireCompanyMembership,
+  requireCompanyPermission("posts.edit"),
+  archivePost
+);
+router.post(
+  "/:companyId/:postId/restore",
+  authMiddleware,
+  requireCompanyMembership,
+  requireCompanyPermission("posts.edit"),
+  restorePost
+);
+router.post(
+  "/:companyId/:postId/submit",
+  authMiddleware,
+  requireCompanyMembership,
+  requireCompanyPermission("posts.submit"),
+  submitPost
+);
+router.post(
+  "/:companyId/:postId/approve",
+  authMiddleware,
+  requireCompanyMembership,
+  requireCompanyPermission("posts.approve"),
+  approvePost
+);
+router.post(
+  "/:companyId/:postId/reject",
+  authMiddleware,
+  requireCompanyMembership,
+  requireCompanyPermission("posts.reject"),
+  rejectPost
+);
+router.post(
+  "/:companyId/:postId/schedule",
+  authMiddleware,
+  requireCompanyMembership,
+  requireCompanyPermission("posts.schedule"),
+  schedulePost
+);
+router.patch(
+  "/:companyId/:postId/schedule",
+  authMiddleware,
+  requireCompanyMembership,
+  requireCompanyPermission("posts.schedule"),
+  reschedulePost
+);
+router.post(
+  "/:companyId/:postId/schedule/cancel",
+  authMiddleware,
+  requireCompanyMembership,
+  requireCompanyPermission("posts.schedule"),
+  cancelSchedule
+);
+router.post(
+  "/:companyId/:postId/publish",
+  authMiddleware,
+  requireCompanyMembership,
+  requireCompanyPermission("posts.publish"),
+  publishPost
+);
+
+module.exports = router;

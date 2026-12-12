@@ -1,0 +1,42 @@
+node_modules/
+.next/
+out/
+build/
+dist/
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Environment files and secrets
+**/.env*
+!**/.env.example
+!**/.env.production.example
+!**/.env.local.example
+
+# Local databases and backups
+**/*.backup
+**/*.backup-*
+**/FIX_BACKUP_*/
+
+# Local runtime files
+coverage/
+.tmp/
+temp/
+
+# Backup and snapshot files
+*.before-*
+*.snapshot-*
+*-backup
+*-backup.*
+*-backup-*
+*.bak
+
+# Local user uploads
+backend/uploads/*
+!backend/uploads/README.md
