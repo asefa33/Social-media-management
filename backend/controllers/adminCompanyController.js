@@ -102,6 +102,144 @@ const getCompanyPayload = (body = {}) => {
   return payload;
 };
 
+const serializeCreatedCompany = (company) => {
+  const data = company?.toObject ? company.toObject() : { ...company };
+  delete data.creationRequestId;
+  return data;
+};
+
+const isTransactionUnsupported = (error) =>
+  error?.code === 20 ||
+  error?.code === 263 ||
+  ((error?.codeName === "IllegalOperation" || /deployment does not support/i.test(error.message || "")) &&
+    /transaction|retryable writes/i.test(error.message || ""));
+
+const withOptionalTransaction = async (transactionWork, fallbackWork) => {
+  const session = await mongoose.startSession();
+  let unsupported = false;
+  let result;
+
+  try {
+    await session.withTransaction(async () => {
+      result = await transactionWork(session);
+    });
+  } catch (error) {
+    if (!isTransactionUnsupported(error)) throw error;
+    unsupported = true;
+  } finally {
+    await session.endSession();
+  }
+
+  return unsupported ? fallbackWork() : result;
+};
+
+const ownerMembershipSnapshot = (membership) => ({
+  role: membership.role,
+  status: membership.status,
+  permissionPreset: membership.permissionPreset,
+  permissionGrants: membership.permissionGrants || [],
+  permissionDenials: membership.permissionDenials || [],
+  invitedBy: membership.invitedBy,
+  joinedAt: membership.joinedAt,
+});
+
+const updateCompanyAndOwner = async ({
+  companyId,
+  payload,
+  nextOwnerId,
+  actorId,
+}) => {
+  const applyChanges = async (session = null) => {
+    let query = Company.findOne({ _id: companyId, deletedAt: null });
+    if (session) query = query.session(session);
+    const company = await query;
+    if (!company) return null;
+
+    const previousOwnerId = company.ownerUserId;
+    const ownerChanged =
+      nextOwnerId && String(previousOwnerId) !== String(nextOwnerId);
+
+    if (ownerChanged) {
+      const options = session ? { session } : {};
+      await CompanyMember.updateMany(
+        { companyId, role: "owner", userId: { $ne: nextOwnerId } },
+        {
+          $set: {
+            role: "member",
+            permissionPreset: "default",
+            permissionGrants: [],
+            permissionDenials: [],
+          },
+        },
+        options
+      );
+
+      await CompanyMember.updateOne(
+        { companyId, userId: nextOwnerId },
+        {
+          $set: {
+            role: "owner",
+            status: "active",
+            permissionPreset: "default",
+            permissionGrants: [],
+            permissionDenials: [],
+          },
+          $setOnInsert: { invitedBy: actorId, joinedAt: new Date() },
+        },
+        { ...options, upsert: true, runValidators: true }
+      );
+
+      company.ownerUserId = nextOwnerId;
+    }
+
+    Object.assign(company, payload);
+    await company.save(session ? { session } : undefined);
+    return { company, previousOwnerId, ownerChanged: Boolean(ownerChanged) };
+  };
+
+  const fallback = async () => {
+    const [before, ownerMemberships] = await Promise.all([
+      Company.findOne({ _id: companyId, deletedAt: null }).lean(),
+      CompanyMember.find({ companyId, role: "owner" }).lean(),
+    ]);
+    if (!before) return null;
+
+    const newOwnerMembership = nextOwnerId
+      ? await CompanyMember.findOne({ companyId, userId: nextOwnerId }).lean()
+      : null;
+
+    try {
+      return await applyChanges();
+    } catch (error) {
+      await Company.updateOne(
+        { _id: companyId },
+        { $set: { ownerUserId: before.ownerUserId } }
+      );
+
+      if (newOwnerMembership) {
+        await CompanyMember.updateOne(
+          { _id: newOwnerMembership._id },
+          { $set: ownerMembershipSnapshot(newOwnerMembership) }
+        );
+      } else if (nextOwnerId) {
+        await CompanyMember.deleteOne({ companyId, userId: nextOwnerId });
+      }
+
+      await Promise.all(
+        ownerMemberships.map((membership) =>
+          CompanyMember.updateOne(
+            { _id: membership._id },
+            { $set: ownerMembershipSnapshot(membership) }
+          )
+        )
+      );
+      throw error;
+    }
+  };
+
+  return withOptionalTransaction((session) => applyChanges(session), fallback);
+};
+
 // GET /api/admin/companies
 const listCompanies = async (req, res) => {
   try {
@@ -287,10 +425,48 @@ const getCompanyDetails = async (req, res) => {
 // POST /api/admin/companies
 const createCompany = async (req, res) => {
   let createdCompany = null;
+  let createRequestId = "";
 
   try {
-    const { ownerUserId } = req.body;
-    const payload = getCompanyPayload(req.body);
+    const body = req.body || {};
+    const payload = getCompanyPayload(body);
+    createRequestId = String(body.createRequestId || "").trim();
+
+    if (createRequestId && createRequestId.length > 100) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid company creation request ID",
+      });
+    }
+
+    if (createRequestId) {
+      const existingCompany = await Company.findOne({ creationRequestId: createRequestId });
+      if (existingCompany) {
+        const membershipExists = await CompanyMember.exists({
+          companyId: existingCompany._id,
+          userId: existingCompany.ownerUserId,
+          role: "owner",
+          status: "active",
+        });
+        if (!membershipExists) {
+          return res.status(409).json({
+            success: false,
+            message: "Company creation is still processing. Please retry shortly.",
+          });
+        }
+        const existingOwner = await User.findById(existingCompany.ownerUserId).select(
+          "_id name email"
+        );
+        return res.status(200).json({
+          success: true,
+          message: "Company was already created",
+          data: {
+            company: serializeCreatedCompany(existingCompany),
+            owner: existingOwner,
+          },
+        });
+      }
+    }
 
     if (!payload.name || typeof payload.name !== "string") {
       return res.status(400).json({
@@ -308,28 +484,21 @@ const createCompany = async (req, res) => {
       });
     }
 
-    if (!mongoose.isValidObjectId(ownerUserId)) {
+    if (!mongoose.isValidObjectId(req.user?._id)) {
       return res.status(400).json({
         success: false,
-        message: "A valid ownerUserId is required",
+        message: "Authenticated administrator is required",
       });
     }
 
-    const owner = await User.findById(ownerUserId).select(
+    const owner = await User.findById(req.user._id).select(
       "_id name email role"
     );
 
     if (!owner) {
-      return res.status(404).json({
+      return res.status(401).json({
         success: false,
-        message: "Selected owner user was not found",
-      });
-    }
-
-    if (owner.role === "admin") {
-      return res.status(400).json({
-        success: false,
-        message: "A global admin cannot be assigned as a company owner",
+        message: "Authenticated administrator was not found",
       });
     }
 
@@ -343,29 +512,57 @@ const createCompany = async (req, res) => {
       });
     }
 
+    if (payload.website) {
+      try {
+        const website = new URL(payload.website);
+        if (website.protocol !== "http:" && website.protocol !== "https:") {
+          throw new Error("Invalid protocol");
+        }
+      } catch {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid company website URL",
+        });
+      }
+    }
+
     const slug = await getUniqueCompanySlug(payload.name);
 
-    createdCompany = await Company.create({
+    const companyData = {
       ...payload,
       slug,
       ownerUserId: owner._id,
       status: "active",
-    });
+      ...(createRequestId ? { creationRequestId: createRequestId } : {}),
+    };
+    const ownerMembership = {
+      userId: owner._id,
+      role: "owner",
+      status: "active",
+      invitedBy: req.user._id,
+      joinedAt: new Date(),
+    };
 
-    try {
-      await CompanyMember.create({
-        companyId: createdCompany._id,
-        userId: owner._id,
-        role: "owner",
-        status: "active",
-        invitedBy: req.user._id,
-        joinedAt: new Date(),
-      });
-    } catch (membershipError) {
-      await Company.deleteOne({ _id: createdCompany._id });
-      createdCompany = null;
-      throw membershipError;
-    }
+    createdCompany = await withOptionalTransaction(
+      async (session) => {
+        const [company] = await Company.create([companyData], { session });
+        await CompanyMember.create(
+          [{ ...ownerMembership, companyId: company._id }],
+          { session }
+        );
+        return company;
+      },
+      async () => {
+        const company = await Company.create(companyData);
+        try {
+          await CompanyMember.create({ ...ownerMembership, companyId: company._id });
+          return company;
+        } catch (membershipError) {
+          await Company.deleteOne({ _id: company._id });
+          throw membershipError;
+        }
+      }
+    );
 
     await writeAdminLogs(req, {
       action: "admin.company.created",
@@ -381,7 +578,7 @@ const createCompany = async (req, res) => {
       success: true,
       message: "Company created successfully",
       data: {
-        company: createdCompany,
+        company: serializeCreatedCompany(createdCompany),
         owner: {
           _id: owner._id,
           name: owner.name,
@@ -390,6 +587,44 @@ const createCompany = async (req, res) => {
       },
     });
   } catch (error) {
+    if (error?.code === 11000 && createRequestId) {
+      try {
+        const existingCompany = await Company.findOne({ creationRequestId: createRequestId });
+        if (existingCompany) {
+          const membershipExists = await CompanyMember.exists({
+            companyId: existingCompany._id,
+            userId: existingCompany.ownerUserId,
+            role: "owner",
+            status: "active",
+          });
+          if (!membershipExists) {
+            return res.status(409).json({
+              success: false,
+              message: "Company creation is still processing. Please retry shortly.",
+            });
+          }
+          const existingOwner = await User.findById(existingCompany.ownerUserId).select(
+            "_id name email"
+          );
+          return res.status(200).json({
+            success: true,
+            message: "Company was already created",
+            data: {
+              company: serializeCreatedCompany(existingCompany),
+              owner: existingOwner,
+            },
+          });
+        }
+      } catch (lookupError) {
+        return sendError(res, lookupError, "Failed to create company");
+      }
+    }
+    if (error?.name === "ValidationError" || error?.name === "CastError") {
+      return res.status(400).json({
+        success: false,
+        message: error.message || "Invalid company data",
+      });
+    }
     return sendError(res, error, "Failed to create company");
   }
 };
@@ -406,13 +641,44 @@ const updateCompany = async (req, res) => {
       });
     }
 
-    const payload = getCompanyPayload(req.body);
+    const body = req.body || {};
+    const payload = getCompanyPayload(body);
+    const ownerChangeRequested = Object.prototype.hasOwnProperty.call(
+      body,
+      "ownerUserId"
+    );
 
-    if (Object.keys(payload).length === 0) {
+    if (Object.keys(payload).length === 0 && !ownerChangeRequested) {
       return res.status(400).json({
         success: false,
         message: "No valid company fields were provided",
       });
+    }
+
+    let nextOwner = null;
+    if (ownerChangeRequested) {
+      if (!mongoose.isValidObjectId(body.ownerUserId)) {
+        return res.status(400).json({
+          success: false,
+          message: "A valid ownerUserId is required",
+        });
+      }
+
+      nextOwner = await User.findById(body.ownerUserId).select(
+        "_id name email role"
+      );
+      if (!nextOwner) {
+        return res.status(404).json({
+          success: false,
+          message: "Selected owner user was not found",
+        });
+      }
+      if (nextOwner.role !== "user") {
+        return res.status(400).json({
+          success: false,
+          message: "A regular registered user must be selected as the new owner",
+        });
+      }
     }
 
     if (payload.name !== undefined) {
@@ -443,31 +709,47 @@ const updateCompany = async (req, res) => {
       });
     }
 
-    const company = await Company.findById(companyId);
+    const result = await updateCompanyAndOwner({
+      companyId,
+      payload,
+      nextOwnerId: nextOwner?._id,
+      actorId: req.user._id,
+    });
 
-    if (!company || company.deletedAt) {
+    if (!result) {
       return res.status(404).json({
         success: false,
         message: "Company not found",
       });
     }
 
-    Object.assign(company, payload);
-    await company.save();
+    if (result.ownerChanged) {
+      await writeAdminLogs(req, {
+        action: "admin.company.owner_changed",
+        securityType: "admin.company.owner_changed",
+        companyId: result.company._id,
+        metadata: {
+          previousOwnerUserId: String(result.previousOwnerId || ""),
+          newOwnerUserId: String(nextOwner._id),
+        },
+      });
+    }
 
-    await writeAdminLogs(req, {
-      action: "admin.company.updated",
-      securityType: "admin.company.updated",
-      companyId: company._id,
-      metadata: {
-        updatedFields: Object.keys(payload),
-      },
-    });
+    if (Object.keys(payload).length > 0) {
+      await writeAdminLogs(req, {
+        action: "admin.company.updated",
+        securityType: "admin.company.updated",
+        companyId: result.company._id,
+        metadata: { updatedFields: Object.keys(payload) },
+      });
+    }
 
     return res.status(200).json({
       success: true,
-      message: "Company updated successfully",
-      data: company,
+      message: result.ownerChanged
+        ? "Company owner updated successfully"
+        : "Company updated successfully",
+      data: result.company,
     });
   } catch (error) {
     return sendError(res, error, "Failed to update company");
@@ -557,7 +839,7 @@ const deleteCompany = async (req, res) => {
       {
         $set: { deletedAt: new Date() },
       },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     if (!company) {

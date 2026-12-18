@@ -17,6 +17,8 @@ export function useActiveCompany() {
   const loadCompanies = useCallback(async () => {
     setLoading(true);
     setError("");
+    const storedId = getActiveCompanyId();
+    setActiveCompanyIdState(null);
 
     try {
       const data = await getCompanies();
@@ -24,16 +26,21 @@ export function useActiveCompany() {
 
       setCompanies(list);
 
-      const storedId = getActiveCompanyId();
-      const preferred = list.find(
+      const activeCompanies = list.filter(
+        (company) => company.companyStatus === "active"
+      );
+      const preferred = activeCompanies.find(
         (company) => String(company.companyId) === String(storedId)
       );
-      const nextCompany = preferred || list[0] || null;
+      const nextCompany = preferred || activeCompanies[0] || null;
       const nextId = nextCompany ? String(nextCompany.companyId) : null;
 
       setActiveCompanyIdState(nextId);
       setActiveCompanyId(nextId);
     } catch (loadError) {
+      setCompanies([]);
+      setActiveCompanyIdState(null);
+      setActiveCompanyId(null);
       setError(loadError.message || "Could not load companies");
     } finally {
       setLoading(false);
@@ -53,7 +60,14 @@ export function useActiveCompany() {
   );
 
   const setActiveCompany = (companyId) => {
-    const nextId = companyId ? String(companyId) : null;
+    const requestedId = companyId ? String(companyId) : null;
+    const nextId = companies.some(
+      (company) =>
+        company.companyStatus === "active" &&
+        String(company.companyId) === requestedId
+    )
+      ? requestedId
+      : null;
     setActiveCompanyIdState(nextId);
     setActiveCompanyId(nextId);
   };

@@ -34,6 +34,7 @@ const {
   getCompanySocialAccounts,
   disconnectSocialAccount,
   updateSocialAccountStatus,
+  deleteSocialAccount,
 } = require("../controllers/adminSocialAccountController");
 
 const {
@@ -90,6 +91,12 @@ router.patch(
   authMiddleware,
   requireAdmin,
   updateSocialAccountStatus
+);
+router.delete(
+  "/social-accounts/:accountId",
+  authMiddleware,
+  requireAdmin,
+  deleteSocialAccount
 );
 router.patch(
   "/social-accounts/:accountId/disconnect",

@@ -22,6 +22,14 @@ const companySchema = new mongoose.Schema(
       ],
     },
 
+    // Client request key makes admin company creation safe to retry.
+    creationRequestId: {
+      type: String,
+      trim: true,
+      maxlength: 100,
+      select: false,
+    },
+
     description: {
       type: String,
       trim: true,
@@ -257,6 +265,10 @@ const companySchema = new mongoose.Schema(
 );
 
 companySchema.index({ ownerUserId: 1, createdAt: -1 });
+companySchema.index(
+  { creationRequestId: 1 },
+  { unique: true, sparse: true }
+);
 
 module.exports = mongoose.model("Company", companySchema);
 

@@ -7,7 +7,6 @@ const telegramConnectionSchema = new mongoose.Schema(
       ref: "Company",
       required: [true, "Company is required"],
       unique: true,
-      index: true,
     },
 
     channelId: {
@@ -91,7 +90,6 @@ const telegramConnectionSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-telegramConnectionSchema.index({ companyId: 1 }, { unique: true });
 telegramConnectionSchema.index({ status: 1, updatedAt: -1 });
 
 module.exports = mongoose.model("TelegramConnection", telegramConnectionSchema);

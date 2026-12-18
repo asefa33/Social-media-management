@@ -2,6 +2,7 @@
 
 import { useEffect, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
+import { setActiveCompanyId } from "../../lib/company";
 
 function OAuthCallbackContent() {
   const searchParams = useSearchParams();
@@ -11,6 +12,7 @@ function OAuthCallbackContent() {
     const success = searchParams.get("success");
     const error = searchParams.get("error");
     const account = searchParams.get("account");
+    const companyId = searchParams.get("companyId");
 
     if (window.opener) {
       // Send message to parent window
@@ -20,6 +22,7 @@ function OAuthCallbackContent() {
             type: "oauth-success",
             platform: success,
             account: account || "connected",
+            companyId,
           },
           window.location.origin
         );
@@ -27,7 +30,9 @@ function OAuthCallbackContent() {
         window.opener.postMessage(
           {
             type: "oauth-error",
-            message: decodeURIComponent(error),
+            message: error,
+            platform: searchParams.get("platform"),
+            companyId,
           },
           window.location.origin
         );
@@ -39,10 +44,11 @@ function OAuthCallbackContent() {
       }, 100);
     } else {
       // Fallback: redirect to dashboard if not in popup
+      if (companyId) setActiveCompanyId(companyId);
       if (success) {
-        window.location.href = "/?oauth=success&platform=" + success;
+        window.location.href = "/company/social?oauth=success&platform=" + success;
       } else {
-        window.location.href = "/?oauth=error&message=" + (error || "unknown");
+        window.location.href = "/company/social?oauth=error&message=" + encodeURIComponent(error || "unknown");
       }
     }
   }, [searchParams]);

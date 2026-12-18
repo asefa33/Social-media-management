@@ -1,5 +1,6 @@
 ﻿const SocialAccount = require('../models/SocialAccount');
 const CompanyMember = require('../models/CompanyMember');
+const mongoose = require('mongoose');
 const { hasCompanyPermission } = require('../middleware/requireCompanyPermission');
 const { encryptToken, decryptToken } = require('../utils/tokenEncryption');
 const metaOAuthService = require('../services/oauth/metaOAuthService');
@@ -41,6 +42,16 @@ const authorizeCompanyPermission = async (req, res, companyId, permission) => {
   }
 
   return true;
+};
+
+const redirectToOAuthCallback = (res, params = {}) => {
+  const clientUrl = (process.env.CLIENT_URL || 'http://localhost:3000').replace(/\/+$/, '');
+  const query = new URLSearchParams(
+    Object.fromEntries(
+      Object.entries(params).filter(([, value]) => value !== undefined && value !== null)
+    )
+  );
+  return res.redirect(`${clientUrl}/oauth-callback?${query.toString()}`);
 };
 
 /**
@@ -93,10 +104,10 @@ exports.getAuthUrl = async (req, res) => {
     const { platform } = req.params;
     const { accountIdentifier, companyId } = req.body || {};
 
-    if (!companyId) {
+    if (!mongoose.isValidObjectId(companyId)) {
       return res.status(400).json({
         success: false,
-        message: 'Company ID is required'
+        message: 'A valid company ID is required'
       });
     }
 
@@ -119,13 +130,34 @@ exports.getAuthUrl = async (req, res) => {
 
     const service = oauthServices[platform];
 
-    // Generate authorization URL with state (and optional account identifier)
-    const { url, state } = await service.getAuthUrl(companyId, req.user._id, accountIdentifier);
+    // OAuth services take the initiating user first and company second. Meta also
+    // needs the platform because Facebook and Instagram share one service.
+    const authResult = platform === 'facebook' || platform === 'instagram'
+      ? await service.getAuthUrl(req.user._id, companyId, platform)
+      : await service.getAuthUrl(req.user._id, companyId);
+    const authUrl = typeof authResult === 'string'
+      ? authResult
+      : authResult?.url || authResult?.authUrl;
+
+    if (typeof authUrl !== 'string') {
+      throw new Error('OAuth provider did not return an authorization URL');
+    }
+
+    const parsedAuthUrl = new URL(authUrl);
+    if (parsedAuthUrl.protocol !== 'https:') {
+      throw new Error('OAuth provider returned an invalid authorization URL');
+    }
+    const state = typeof authResult === 'object' && authResult
+      ? authResult.state || parsedAuthUrl.searchParams.get('state')
+      : parsedAuthUrl.searchParams.get('state');
+    if (!state) {
+      throw new Error('OAuth provider did not return a state value');
+    }
 
     res.json({
       success: true,
-      authUrl: url,
-      state // Frontend can store this for validation
+      authUrl,
+      state
     });
   } catch (error) {
     console.error(`Error generating ${req.params.platform} auth URL:`, error);
@@ -148,43 +180,52 @@ exports.handleCallback = async (req, res) => {
     // Check for OAuth errors
     if (error) {
       console.error(`OAuth error for ${platform}:`, error, error_description);
-      return res.redirect(
-        `/oauth-callback?error=${encodeURIComponent(error_description || error)}`
-      );
+      return redirectToOAuthCallback(res, {
+        error: error_description || error,
+        platform,
+      });
     }
 
     // Validate required parameters
     if (!code || !state) {
-      return res.redirect(
-        `/oauth-callback?error=${encodeURIComponent('Missing authorization code or state')}`
-      );
+      return redirectToOAuthCallback(res, {
+        error: 'Missing authorization code or state',
+        platform,
+      });
     }
 
     // Validate platform
     if (!oauthServices[platform]) {
-      return res.redirect(
-        `/oauth-callback?error=${encodeURIComponent(`Unsupported platform: ${platform}`)}`
-      );
+      return redirectToOAuthCallback(res, {
+        error: `Unsupported platform: ${platform}`,
+        platform,
+      });
     }
 
     const service = oauthServices[platform];
 
     // Exchange code for tokens and save account
-    const result = await service.handleCallback(code, state);
+    const result = await service.handleCallback(code, state, platform);
 
-    if (!result.success) {
-      return res.redirect(
-        `/oauth-callback?error=${encodeURIComponent(result.message || 'Authentication failed')}`
-      );
+    if (!result.success || !mongoose.isValidObjectId(result.companyId)) {
+      return redirectToOAuthCallback(res, {
+        error: result.message || 'Authorization did not include a valid company workspace',
+        platform,
+        ...(result.companyId ? { companyId: result.companyId } : {}),
+      });
     }
 
-    // Success - redirect to oauth-callback page with success parameters
-    res.redirect(`/oauth-callback?success=${platform}&account=${encodeURIComponent(result.accountName || 'connected')}`);
+    return redirectToOAuthCallback(res, {
+      success: platform,
+      account: result.accountName || 'connected',
+      companyId: result.companyId,
+    });
   } catch (error) {
     console.error(`Error handling ${req.params.platform} callback:`, error);
-    res.redirect(
-      `/oauth-callback?error=${encodeURIComponent('Authentication failed. Please try again.')}`
-    );
+    return redirectToOAuthCallback(res, {
+      error: 'Authentication failed. Please try again.',
+      platform: req.params.platform,
+    });
   }
 };
 

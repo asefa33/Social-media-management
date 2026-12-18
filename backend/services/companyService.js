@@ -33,7 +33,11 @@ const getUserCompanyMemberships = async (userId) => {
     userId,
     status: "active",
   })
-    .populate({ path: "companyId", select: "name slug status" })
+    .populate({
+      path: "companyId",
+      match: { status: "active", deletedAt: null },
+      select: "name slug status deletedAt",
+    })
     .sort({ joinedAt: -1 })
     .lean();
 

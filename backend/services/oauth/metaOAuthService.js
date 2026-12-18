@@ -169,6 +169,37 @@ class MetaOAuthService extends BaseOAuthService {
     }
   }
 
+  static async handleCallback(code, state, platform) {
+    const context = await this.validateState(state, platform);
+    if (!context) return { success: false, message: "Invalid or expired authorization state" };
+
+    const shortLivedToken = await this.exchangeCode(code);
+    const tokenData = await this.getLongLivedToken(shortLivedToken.accessToken);
+    const accounts = platform === "instagram"
+      ? await this.getInstagramAccounts(tokenData.accessToken)
+      : await this.getPages(tokenData.accessToken);
+
+    if (!accounts.length) {
+      return {
+        success: false,
+        message: `No ${platform === "instagram" ? "Instagram business" : "Facebook page"} accounts were available to connect`,
+      };
+    }
+
+    const savedAccounts = await Promise.all(accounts.map((account) =>
+      this.saveAccount(context.companyId, context.userId, platform, {
+        ...account,
+        expiresIn: tokenData.expiresIn,
+      })
+    ));
+
+    return {
+      success: true,
+      accountName: savedAccounts.map((account) => account.accountName).filter(Boolean).join(", "),
+      companyId: context.companyId,
+    };
+  }
+
   /**
    * Save connected account
    */

@@ -136,6 +136,12 @@ export const disconnectAdminSocialAccount = (accountId) =>
     }
   );
 
+export const deleteAdminSocialAccount = (accountId) =>
+  adminRequest(`/admin/social-accounts/${encodeURIComponent(accountId)}`, {
+    method: "DELETE",
+    body: JSON.stringify({ confirm: true }),
+  });
+
 export const updateAdminSocialAccountStatus = (
   accountId,
   { accountType, isActive }

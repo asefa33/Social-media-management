@@ -106,6 +106,8 @@ export default function DashboardPage() {
     setActiveCompany,
     companies,
     loading: companiesLoading,
+    error: companiesError,
+    refreshCompanies,
   } = useActiveCompany();
 
   // UI State
@@ -746,7 +748,7 @@ const isPlatformConnected = (platformId) => {
         {/* Main Content */}
         <div className="flex-1 flex flex-col lg:ml-64">
           {/* Top Navigation */}
-          <header className="h-16 bg-slate-900 border-b border-slate-800 flex items-center justify-between px-6">
+          <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-slate-800/80 bg-slate-900/95 px-4 backdrop-blur sm:px-6">
             <div className="flex items-center space-x-4">
               <button
                 onClick={() => setSidebarOpen(true)}
@@ -759,13 +761,13 @@ const isPlatformConnected = (platformId) => {
               <div className="relative">
                 <button
                   onClick={() => setWorkspaceSwitcherOpen(!workspaceSwitcherOpen)}
-                  className="flex items-center space-x-3 px-4 py-2 bg-slate-800 hover:bg-slate-700 rounded-lg border border-slate-700 transition-colors"
+                  className="flex max-w-[min(70vw,20rem)] items-center space-x-3 rounded-xl border border-slate-700/80 bg-slate-800/80 px-3 py-2 transition-colors hover:bg-slate-700 sm:px-4"
                 >
                   <Building2 size={18} className="text-blue-400" />
                   <div className="text-left">
                     <div className="text-xs text-slate-400">Workspace</div>
                     <div className="text-sm font-medium text-white">
-                      {activeCompany?.name || "My Company"}
+                      {activeCompany?.name || (companiesLoading ? "Loading workspace…" : "No active workspace")}
                     </div>
                   </div>
                   <ChevronDown size={16} className="text-slate-400" />
@@ -773,7 +775,7 @@ const isPlatformConnected = (platformId) => {
 
                 {/* Workspace Dropdown */}
                 {workspaceSwitcherOpen && (
-                  <div className="absolute top-full left-0 mt-2 w-72 bg-slate-800 border border-slate-700 rounded-lg shadow-xl z-50">
+                  <div className="absolute left-0 top-full z-50 mt-2 w-[min(18rem,calc(100vw-2rem))] rounded-2xl border border-slate-700 bg-slate-800 shadow-2xl shadow-black/30">
                     <div className="p-2">
                       <div className="px-3 py-2 text-xs font-semibold text-slate-400 uppercase">
                         My Company
@@ -782,8 +784,8 @@ const isPlatformConnected = (platformId) => {
                         <div className="px-3 py-4 text-sm text-slate-400">
                           Loading companies...
                         </div>
-                      ) : companies.length > 0 ? (
-                        companies.map((company) => (
+                      ) : companies.some((company) => company.companyStatus === "active") ? (
+                        companies.filter((company) => company.companyStatus === "active").map((company) => (
                           <button
                             key={company.companyId}
                             onClick={() => {
@@ -801,7 +803,7 @@ const isPlatformConnected = (platformId) => {
                         ))
                       ) : (
                         <div className="px-3 py-4 text-sm text-slate-400">
-                          No companies found
+                          No active company workspaces are available.
                         </div>
                       )}
                     </div>
@@ -911,19 +913,42 @@ const isPlatformConnected = (platformId) => {
           </header>
 
           {/* Page Content */}
-          <main className="flex-1 overflow-y-auto bg-slate-950 p-6">
+          <main className="flex-1 overflow-y-auto bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900/80 via-slate-950 to-slate-950 p-4 sm:p-6 lg:p-8">
+            <div className="mx-auto w-full max-w-7xl">
             {/* Welcome Header */}
-            <div className="mb-8">
-              <h1 className="text-3xl font-bold text-white mb-2">
+            <div className="mb-8 flex flex-col gap-4 rounded-3xl border border-slate-800 bg-slate-900/55 p-5 shadow-xl shadow-black/10 sm:p-7 md:flex-row md:items-end md:justify-between">
+              <div>
+              <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-blue-300">Asefa Media AI · Overview</p>
+              <h1 className="mb-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
                 Welcome back, {user?.name?.split(" ")[0] || "Admin"}
               </h1>
-              <p className="text-slate-400">
-                Here's what's happening with your social media today
+              <p className="text-sm text-slate-400 sm:text-base">
+                Here&apos;s what&apos;s happening with your social media today.
               </p>
+              </div>
+              {activeCompany && <div className="flex items-center gap-2 self-start rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2 text-sm text-slate-300 md:self-auto"><Building2 size={16} className="text-blue-300" /><span className="max-w-56 truncate">{activeCompany.name}</span></div>}
             </div>
 
+            {companiesLoading ? (
+              <div className="flex min-h-64 flex-col items-center justify-center rounded-3xl border border-slate-800 bg-slate-900/60 text-slate-400" role="status">
+                <Loader2 className="mb-3 animate-spin text-blue-400" size={28} />
+                <p className="font-medium text-slate-200">Loading your workspaces</p>
+                <p className="mt-1 text-sm">Preparing your dashboard…</p>
+              </div>
+            ) : !activeCompanyId ? (
+              <div className="flex min-h-72 flex-col items-center justify-center rounded-3xl border border-dashed border-slate-700 bg-slate-900/50 px-6 text-center">
+                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-500/10 text-blue-300"><Building2 size={26} /></div>
+                <h2 className="text-lg font-semibold text-white">No active workspace</h2>
+                <p className="mt-2 max-w-md text-sm leading-6 text-slate-400">
+                  {companiesError || "You do not have an active company workspace yet. Ask a company administrator to restore access or invite you to an active company."}
+                </p>
+                {companiesError && <button type="button" onClick={refreshCompanies} className="mt-5 rounded-xl border border-slate-700 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-500 hover:bg-slate-800">Try again</button>}
+              </div>
+            ) : (
+            <>
+
             {/* Stats Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+            <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <StatCard
                 title="Total Posts"
                 value={stats.totalPosts}
@@ -960,7 +985,7 @@ const isPlatformConnected = (platformId) => {
 
             {/* Error State */}
             {statsError && (
-              <div className="mb-6 p-4 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 text-sm">
+              <div className="mb-6 flex items-start gap-3 rounded-2xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300" role="alert">
                 <div className="flex items-center space-x-2">
                   <AlertCircle size={16} />
                   <span>{statsError}</span>
@@ -970,8 +995,8 @@ const isPlatformConnected = (platformId) => {
 
             {/* Quick Actions */}
             <div className="mb-8">
-              <h2 className="text-xl font-semibold text-white mb-4">Quick Actions</h2>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="mb-4 flex items-end justify-between"><div><p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Get things done</p><h2 className="mt-1 text-xl font-semibold text-white">Quick Actions</h2></div></div>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
                 <QuickActionCard
                   title="AI Content Studio"
                   description="Generate content with AI"
@@ -1010,7 +1035,7 @@ const isPlatformConnected = (platformId) => {
                 )}
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
                 {platformCards.map((platform) => (
                   <PlatformCard
                     key={platform.name}
@@ -1066,9 +1091,9 @@ const isPlatformConnected = (platformId) => {
             </div>
 
             {/* Recent Activity */}
-            <div>
+            <div className="mb-4">
               <div className="flex items-center justify-between mb-4">
-                <h2 className="text-xl font-semibold text-white">Recent Activity</h2>
+                <div><p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Latest updates</p><h2 className="mt-1 text-xl font-semibold text-white">Recent Posts</h2></div>
                 {recentPosts.length > 0 && (
                   <button
                     onClick={() => router.push("/content-history")}
@@ -1079,31 +1104,34 @@ const isPlatformConnected = (platformId) => {
                   </button>
                 )}
               </div>
-              <div className="bg-slate-900 border border-slate-800 rounded-lg">
+              <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/80 shadow-lg shadow-black/10">
                 {recentLoading ? (
-                  <div className="p-6 text-center text-slate-400">
-                    <Loader2 className="inline-block animate-spin mb-2" size={24} />
-                    <p>Loading recent activity...</p>
+                  <div className="space-y-3 p-5" role="status" aria-label="Loading recent posts">
+                    {[0, 1, 2].map((item) => <div key={item} className="flex animate-pulse items-center gap-4 rounded-xl bg-slate-800/50 p-4"><div className="h-10 w-10 rounded-xl bg-slate-700"/><div className="flex-1 space-y-2"><div className="h-3 w-1/3 rounded bg-slate-700"/><div className="h-3 w-2/3 rounded bg-slate-800"/></div></div>)}
                   </div>
                 ) : recentPosts.length > 0 ? (
-                  <div className="divide-y divide-slate-800">
+                  <div className="divide-y divide-slate-800/80">
                     {recentPosts.slice(0, 5).map((post) => (
                       <RecentPostItem key={post.id} post={post} />
                     ))}
                   </div>
                 ) : (
-                  <div className="p-6 text-center text-slate-400">
-                    <FileText className="inline-block mb-2" size={32} />
-                    <p>No recent activity</p>
+                  <div className="flex flex-col items-center px-6 py-12 text-center text-slate-400">
+                    <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-800 text-slate-300"><FileText size={22} /></div>
+                    <p className="font-medium text-slate-200">No posts yet</p>
+                    <p className="mt-1 text-sm">Create your first post to start building your publishing history.</p>
                     <button
                       onClick={() => router.push("/ai-generator")}
-                      className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors"
+                      className="mt-5 rounded-xl bg-blue-500 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-blue-950/40 transition hover:bg-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-300"
                     >
                       Create Your First Post
                     </button>
                   </div>
                 )}
               </div>
+            </div>
+            </>
+            )}
             </div>
           </main>
         </div>
@@ -1137,26 +1165,27 @@ const isPlatformConnected = (platformId) => {
 // Stat Card Component
 function StatCard({ title, value, icon: Icon, color, loading, subtitle }) {
   const colorClasses = {
-    blue: "from-blue-500/20 to-blue-600/20 border-blue-500/30 text-blue-400",
-    green: "from-green-500/20 to-green-600/20 border-green-500/30 text-green-400",
-    purple: "from-purple-500/20 to-purple-600/20 border-purple-500/30 text-purple-400",
-    amber: "from-amber-500/20 to-amber-600/20 border-amber-500/30 text-amber-400",
+    blue: "bg-blue-500/10 text-blue-300 ring-blue-400/20",
+    green: "bg-emerald-500/10 text-emerald-300 ring-emerald-400/20",
+    purple: "bg-violet-500/10 text-violet-300 ring-violet-400/20",
+    amber: "bg-amber-500/10 text-amber-300 ring-amber-400/20",
   };
 
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-lg p-6">
-      <div className="flex items-center justify-between mb-4">
-        <div className={`w-12 h-12 rounded-lg bg-gradient-to-br ${colorClasses[color]} border flex items-center justify-center`}>
-          <Icon size={24} />
+    <div className="group rounded-2xl border border-slate-800/90 bg-slate-900/80 p-5 shadow-lg shadow-black/10 transition duration-200 hover:-translate-y-0.5 hover:border-slate-700 hover:bg-slate-900 sm:p-6">
+      <div className="mb-5 flex items-center justify-between">
+        <div className={`flex h-11 w-11 items-center justify-center rounded-xl ring-1 ${colorClasses[color]}`}>
+          <Icon size={21} />
         </div>
+        <span className="h-1.5 w-1.5 rounded-full bg-slate-600 transition group-hover:bg-blue-400" />
       </div>
       <div>
-        <p className="text-slate-400 text-sm mb-1">{title}</p>
+        <p className="mb-1 text-sm font-medium text-slate-400">{title}</p>
         {loading ? (
-          <div className="h-8 w-16 bg-slate-800 rounded animate-pulse"></div>
+          <div className="h-9 w-20 animate-pulse rounded-lg bg-slate-800" />
         ) : (
           <>
-            <p className="text-3xl font-bold text-white mb-1">{value}</p>
+            <p className="mb-1 text-3xl font-semibold tracking-tight text-white">{value}</p>
             {subtitle && <p className="text-xs text-slate-500">{subtitle}</p>}
           </>
         )}
@@ -1170,20 +1199,20 @@ function QuickActionCard({ title, description, icon: Icon, onClick, badge }) {
   return (
     <button
       onClick={onClick}
-      className="bg-slate-900 border border-slate-800 rounded-lg p-6 hover:border-slate-700 hover:bg-slate-900/80 transition-all text-left group relative"
+      className="group relative flex min-h-28 w-full items-start gap-4 rounded-2xl border border-slate-800/90 bg-slate-900/75 p-5 text-left transition duration-200 hover:-translate-y-0.5 hover:border-blue-500/40 hover:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-400/60"
     >
       {badge !== null && badge > 0 && (
-        <div className="absolute top-4 right-4 w-6 h-6 bg-amber-500 text-white text-xs font-bold rounded-full flex items-center justify-center">
+        <div className="absolute right-4 top-4 flex h-6 min-w-6 items-center justify-center rounded-full bg-amber-500 px-1.5 text-xs font-bold text-white">
           {badge > 99 ? "99+" : badge}
         </div>
       )}
-      <div className="flex items-start space-x-4">
-        <div className="w-12 h-12 rounded-lg bg-gradient-to-br from-blue-500/20 to-purple-600/20 border border-blue-500/30 flex items-center justify-center group-hover:scale-110 transition-transform">
-          <Icon size={24} className="text-blue-400" />
+      <div className="flex min-w-0 items-start gap-4">
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-500/10 text-blue-300 ring-1 ring-blue-400/20 transition group-hover:bg-blue-500/15">
+          <Icon size={21} />
         </div>
-        <div>
-          <h3 className="text-white font-medium mb-1">{title}</h3>
-          <p className="text-slate-400 text-sm">{description}</p>
+        <div className="min-w-0 pr-4">
+          <h3 className="mb-1 font-semibold text-slate-100">{title}</h3>
+          <p className="text-sm leading-5 text-slate-400">{description}</p>
         </div>
       </div>
     </button>
@@ -1218,24 +1247,24 @@ function PlatformCard({ platform, onManage }) {
   const config = statusConfig[status] || statusConfig.not_connected;
 
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-lg p-6">
+    <div className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-5 transition duration-200 hover:border-slate-700 hover:bg-slate-900">
       <div className="flex items-start justify-between mb-4">
-        <div className="w-12 h-12 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center">
+        <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-800/80">
           {loading ? (
             <Loader2 className="animate-spin text-slate-400" size={24} />
           ) : (
             <Icon size={24} className="text-slate-400" />
           )}
         </div>
-        <span className={`px-2 py-1 text-xs rounded-full border ${config.badgeColor}`}>
+        <span className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${config.badgeColor}`}>
           {config.badge}
         </span>
       </div>
-      <h3 className="text-white font-medium mb-4">{name}</h3>
+      <h3 className="mb-4 min-h-6 font-semibold text-white">{name}</h3>
       <button
         onClick={onManage}
         disabled={!config.buttonEnabled || loading}
-        className={`w-full py-2 px-4 rounded-lg text-sm font-medium transition-colors ${config.buttonEnabled && !loading
+        className={`w-full rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-blue-400/60 ${config.buttonEnabled && !loading
           ? "bg-blue-600 hover:bg-blue-700 text-white"
           : "bg-slate-800 text-slate-500 cursor-not-allowed"
           }`}
@@ -1612,27 +1641,27 @@ function RecentPostItem({ post }) {
   const statusColor = statusColors[post.status] || statusColors.draft;
 
   return (
-    <div className="p-4 hover:bg-slate-800/50 transition-colors">
-      <div className="flex items-start justify-between">
-        <div className="flex-1">
-          <div className="flex items-center space-x-2 mb-2">
-            <span className={`px-2 py-1 text-xs rounded-full border ${statusColor}`}>
+    <div className="p-4 transition-colors hover:bg-slate-800/35 sm:p-5">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <span className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold capitalize ${statusColor}`}>
               {post.status?.replace("_", " ")}
             </span>
             {post.platform && (
               <span className="text-xs text-slate-500">{post.platform}</span>
             )}
           </div>
-          <p className="text-white font-medium mb-1">
+          <p className="mb-1 truncate font-semibold text-slate-100">
             {post.title || post.topic || "Untitled Post"}
           </p>
-          <p className="text-slate-400 text-sm line-clamp-2">
-            {post.content?.substring(0, 120)}...
+          <p className="line-clamp-2 text-sm leading-5 text-slate-400">
+            {post.content?.substring(0, 120)}{post.content?.length > 120 ? "…" : ""}
           </p>
         </div>
-        <div className="text-right ml-4">
+        <div className="shrink-0 text-right">
           <p className="text-xs text-slate-500">
-            {new Date(post.createdAt).toLocaleDateString()}
+            {post.createdAt ? new Date(post.createdAt).toLocaleDateString() : ""}
           </p>
         </div>
       </div>

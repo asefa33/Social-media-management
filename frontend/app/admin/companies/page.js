@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Building2,
@@ -25,8 +25,8 @@ import {
   updateAdminCompany,
   updateAdminCompanyStatus,
   deleteAdminCompany,
-  searchAdminUsers,
 } from "../../../lib/adminCompany";
+import { validateAdminCompanyForm } from "../../../lib/adminCompanyValidation.mjs";
 
 const initialForm = {
   name: "",
@@ -34,7 +34,6 @@ const initialForm = {
   industry: "",
   website: "",
   contactEmail: "",
-  ownerUserId: "",
 };
 
 const formatDate = (value) => {
@@ -76,13 +75,18 @@ export default function AdminCompaniesPage() {
 const [editingCompany, setEditingCompany] = useState(null);
 const [form, setForm] = useState(initialForm);
 const [creating, setCreating] = useState(false);
-
-  const [ownerSearch, setOwnerSearch] = useState("");
-  const [ownerResults, setOwnerResults] = useState([]);
-  const [selectedOwner, setSelectedOwner] = useState(null);
-  const [searchingOwners, setSearchingOwners] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
+  const createSubmissionInFlight = useRef(false);
+  const createRequestId = useRef(null);
 
   const [updatingCompanyId, setUpdatingCompanyId] = useState(null);
+
+  const updateFormField = (field, value) => {
+    if (creating) return;
+    if (!editingCompany) createRequestId.current = null;
+    setForm((current) => ({ ...current, [field]: value }));
+    setFieldErrors((current) => ({ ...current, [field]: "" }));
+  };
 
   const isAdmin = isAuthenticated && user?.role === "admin";
 
@@ -131,43 +135,6 @@ const [creating, setCreating] = useState(false);
     loadCompanies(1);
   }, [authLoading, isAdmin, loadCompanies]);
 
-  useEffect(() => {
-    if (!showCreateForm || ownerSearch.trim().length < 2) {
-      setOwnerResults([]);
-      return;
-    }
-
-    let cancelled = false;
-
-    const timer = setTimeout(async () => {
-      setSearchingOwners(true);
-
-      try {
-        const result = await searchAdminUsers({
-          search: ownerSearch.trim(),
-          page: 1,
-          limit: 10,
-        });
-
-        if (!cancelled) {
-          setOwnerResults(Array.isArray(result.data) ? result.data : []);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setActionError(error.message || "Could not search users.");
-          setOwnerResults([]);
-        }
-      } finally {
-        if (!cancelled) setSearchingOwners(false);
-      }
-    }, 350);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [ownerSearch, showCreateForm]);
-
   const handleSearch = (event) => {
     event.preventDefault();
     loadCompanies(1);
@@ -175,39 +142,39 @@ const [creating, setCreating] = useState(false);
 
   const handleCreateCompany = async (event) => {
     event.preventDefault();
+    if (createSubmissionInFlight.current) return;
     setActionError("");
     setSuccessMessage("");
+    const validationErrors = validateAdminCompanyForm(form);
+    setFieldErrors(validationErrors);
+    if (Object.keys(validationErrors).length > 0) return;
 
-    if (!form.name.trim()) {
-      setActionError("Company name is required.");
-      return;
+    createSubmissionInFlight.current = true;
+    if (!createRequestId.current) {
+      createRequestId.current =
+        globalThis.crypto?.randomUUID?.() ||
+        `create-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     }
-
-    if (!selectedOwner?._id) {
-      setActionError("Please search for and select a company owner.");
-      return;
-    }
-
     setCreating(true);
 
     try {
       await createAdminCompany({
         ...form,
         name: form.name.trim(),
-        ownerUserId: selectedOwner._id,
+        createRequestId: createRequestId.current,
       });
 
       setSuccessMessage("Company created successfully.");
+      createRequestId.current = null;
       setForm(initialForm);
-      setOwnerSearch("");
-      setOwnerResults([]);
-      setSelectedOwner(null);
+      setFieldErrors({});
       setShowCreateForm(false);
 
       await loadCompanies(1);
     } catch (error) {
       setActionError(error.message || "Could not create company.");
     } finally {
+      createSubmissionInFlight.current = false;
       setCreating(false);
     }
   };
@@ -220,11 +187,11 @@ const [creating, setCreating] = useState(false);
     industry: company.industry || "",
     website: company.website || "",
     contactEmail: company.contactEmail || "",
-    ownerUserId: "",
   });
 
   setActionError("");
   setSuccessMessage("");
+  setFieldErrors({});
   setShowCreateForm(true);
 };
 
@@ -320,11 +287,11 @@ const handleUpdateCompany = async (event) => {
   };
 
   const closeCreateForm = () => {
+    if (createSubmissionInFlight.current) return;
     setShowCreateForm(false);
+    createRequestId.current = null;
     setForm(initialForm);
-    setOwnerSearch("");
-    setOwnerResults([]);
-    setSelectedOwner(null);
+    setFieldErrors({});
     setActionError("");
   };
 
@@ -407,6 +374,7 @@ const handleUpdateCompany = async (event) => {
             onClick={() => {
               setActionError("");
               setSuccessMessage("");
+              setFieldErrors({});
               setShowCreateForm(true);
             }}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
@@ -469,7 +437,9 @@ const handleUpdateCompany = async (event) => {
                  {editingCompany ? "Edit Company" : "Create New Company"}
                 </h2>
                 <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                  Add a company and assign its initial owner.
+                  {editingCompany
+                    ? "Update company information."
+                    : "Add a company. You will be assigned as its initial owner."}
                 </p>
               </div>
               <button
@@ -484,6 +454,7 @@ const handleUpdateCompany = async (event) => {
 
             <form
                onSubmit={editingCompany ? handleUpdateCompany : handleCreateCompany}
+  noValidate={!editingCompany}
   className="space-y-5"
 >
               <div className="grid gap-4 sm:grid-cols-2">
@@ -492,22 +463,30 @@ const handleUpdateCompany = async (event) => {
                     required
                     value={form.name}
                     onChange={(event) =>
-                      setForm({ ...form, name: event.target.value })
+                      updateFormField("name", event.target.value)
                     }
+                    maxLength={120}
+                    aria-invalid={Boolean(fieldErrors.name)}
+                    aria-describedby={fieldErrors.name ? "company-name-error" : undefined}
                     placeholder="Enter company name"
                     className="form-input"
                   />
+                  {fieldErrors.name && <p id="company-name-error" className="mt-1.5 text-xs text-red-600 dark:text-red-400" role="alert">{fieldErrors.name}</p>}
                 </FormField>
 
                 <FormField label="Industry">
                   <input
                     value={form.industry}
                     onChange={(event) =>
-                      setForm({ ...form, industry: event.target.value })
+                      updateFormField("industry", event.target.value)
                     }
+                    maxLength={120}
+                    aria-invalid={Boolean(fieldErrors.industry)}
+                    aria-describedby={fieldErrors.industry ? "company-industry-error" : undefined}
                     placeholder="e.g. Media, Technology"
                     className="form-input"
                   />
+                  {fieldErrors.industry && <p id="company-industry-error" className="mt-1.5 text-xs text-red-600 dark:text-red-400" role="alert">{fieldErrors.industry}</p>}
                 </FormField>
 
                 <FormField label="Website">
@@ -515,11 +494,15 @@ const handleUpdateCompany = async (event) => {
                     type="url"
                     value={form.website}
                     onChange={(event) =>
-                      setForm({ ...form, website: event.target.value })
+                      updateFormField("website", event.target.value)
                     }
+                    maxLength={500}
+                    aria-invalid={Boolean(fieldErrors.website)}
+                    aria-describedby={fieldErrors.website ? "company-website-error" : undefined}
                     placeholder="https://example.com"
                     className="form-input"
                   />
+                  {fieldErrors.website && <p id="company-website-error" className="mt-1.5 text-xs text-red-600 dark:text-red-400" role="alert">{fieldErrors.website}</p>}
                 </FormField>
 
                 <FormField label="Contact Email">
@@ -527,11 +510,15 @@ const handleUpdateCompany = async (event) => {
                     type="email"
                     value={form.contactEmail}
                     onChange={(event) =>
-                      setForm({ ...form, contactEmail: event.target.value })
+                      updateFormField("contactEmail", event.target.value)
                     }
+                    maxLength={254}
+                    aria-invalid={Boolean(fieldErrors.contactEmail)}
+                    aria-describedby={fieldErrors.contactEmail ? "company-email-error" : undefined}
                     placeholder="company@example.com"
                     className="form-input"
                   />
+                  {fieldErrors.contactEmail && <p id="company-email-error" className="mt-1.5 text-xs text-red-600 dark:text-red-400" role="alert">{fieldErrors.contactEmail}</p>}
                 </FormField>
               </div>
 
@@ -540,100 +527,16 @@ const handleUpdateCompany = async (event) => {
                   rows={3}
                   value={form.description}
                   onChange={(event) =>
-                    setForm({ ...form, description: event.target.value })
+                    updateFormField("description", event.target.value)
                   }
+                  maxLength={1000}
+                  aria-invalid={Boolean(fieldErrors.description)}
+                  aria-describedby={fieldErrors.description ? "company-description-error" : undefined}
                   placeholder="Briefly describe the company..."
                   className="form-input resize-y"
                 />
+                {fieldErrors.description && <p id="company-description-error" className="mt-1.5 text-xs text-red-600 dark:text-red-400" role="alert">{fieldErrors.description}</p>}
               </FormField>
-
-              {!editingCompany && (
-<div>
-                <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-300">
-                  Search and Select Company Owner *
-                </label>
-
-                {selectedOwner ? (
-                  <div className="flex items-center justify-between rounded-xl border border-green-200 bg-green-50 p-3 dark:border-green-900 dark:bg-green-950/30">
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-9 w-9 items-center justify-center rounded-full bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300">
-                        <Users className="h-4 w-4" />
-                      </div>
-                      <div>
-                        <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                          {selectedOwner.name}
-                        </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          {selectedOwner.email}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedOwner(null);
-                        setOwnerSearch("");
-                      }}
-                      className="rounded-lg p-2 text-slate-500 hover:bg-white dark:hover:bg-slate-800"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <input
-                      value={ownerSearch}
-                      onChange={(event) => setOwnerSearch(event.target.value)}
-                      placeholder="Search users by name or email..."
-                      className="form-input"
-                    />
-
-                    {searchingOwners && (
-                      <p className="mt-2 text-xs text-slate-500">
-                        Searching users...
-                      </p>
-                    )}
-
-                    {ownerResults.length > 0 && (
-                      <div className="mt-2 max-h-52 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700">
-                        {ownerResults.map((owner) => (
-                          <button
-                            key={owner._id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedOwner(owner);
-                              setOwnerResults([]);
-                              setOwnerSearch("");
-                            }}
-                            className="flex w-full items-center justify-between border-b border-slate-100 p-3 text-left last:border-0 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
-                          >
-                            <span>
-                              <span className="block text-sm font-medium text-slate-900 dark:text-white">
-                                {owner.name}
-                              </span>
-                              <span className="block text-xs text-slate-500 dark:text-slate-400">
-                                {owner.email}
-                              </span>
-                            </span>
-                            <span className="text-xs text-blue-600 dark:text-blue-400">
-                              Select
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {ownerSearch.trim().length >= 2 &&
-                      !searchingOwners &&
-                      ownerResults.length === 0 && (
-                        <p className="mt-2 text-xs text-slate-500">
-                          No eligible users found. Only regular users can be company owners.
-                        </p>
-                      )}
-                  </>
-                )}
-              </div>
-)}
 
               <div className="flex flex-wrap justify-end gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
                 <button
@@ -645,7 +548,7 @@ const handleUpdateCompany = async (event) => {
                 </button>
                 <button
                   type="submit"
-                  disabled={creating || (!editingCompany && !selectedOwner)}
+                  disabled={creating}
                   className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {creating && <RefreshCw className="h-4 w-4 animate-spin" />}

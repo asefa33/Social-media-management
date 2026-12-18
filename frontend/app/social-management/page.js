@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../../lib/AuthProvider";
 import { useActiveCompany } from "../../lib/useActiveCompany";
 import RequireAuth from "../../components/auth/RequireAuth";
 import { API_URL, getToken } from "../../lib/auth";
+import { fetchSocialManagementAccounts } from "../../lib/socialManagementAccounts.mjs";
 import {
   Plus,
   Edit2,
@@ -48,11 +49,18 @@ const PLATFORM_ICONS = {
 export default function SocialManagementPage() {
   const router = useRouter();
   const { user } = useAuth();
-  const { activeCompanyId, activeCompany } = useActiveCompany();
+  const {
+    activeCompanyId,
+    activeCompany,
+    loading: companiesLoading,
+    refreshCompanies,
+  } = useActiveCompany();
 
   const [accounts, setAccounts] = useState([]);
   const [telegramConnection, setTelegramConnection] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const loadAttemptRef = useRef(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterPlatform, setFilterPlatform] = useState("all");
   const [filterStatus, setFilterStatus] = useState("all");
@@ -69,46 +77,64 @@ export default function SocialManagementPage() {
   });
 
   useEffect(() => {
-    if (activeCompanyId) {
-      loadAllAccounts();
+    if (companiesLoading) {
+      loadAttemptRef.current += 1;
+      setLoading(true);
+      return undefined;
     }
-  }, [activeCompanyId]);
 
-  const loadAllAccounts = async () => {
+    if (!activeCompanyId) {
+      loadAttemptRef.current += 1;
+      setAccounts([]);
+      setTelegramConnection(null);
+      setLoadError("No active company workspace is available. Refresh workspaces and try again.");
+      setLoading(false);
+      return undefined;
+    }
+
+    loadAllAccounts(activeCompanyId);
+    return () => {
+      loadAttemptRef.current += 1;
+    };
+  }, [activeCompanyId, companiesLoading]);
+
+  const loadAllAccounts = async (companyId = activeCompanyId) => {
+    const attempt = ++loadAttemptRef.current;
+    if (!companyId) {
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
+    setLoadError("");
     try {
       const token = getToken();
-
-      // Load OAuth accounts
-      const oauthResponse = await fetch(
-        `${API_URL}/social-accounts?companyId=${activeCompanyId}`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        }
-      );
-
-      if (oauthResponse.ok) {
-        const data = await oauthResponse.json();
-        setAccounts(data.accounts || []);
-      }
-
-      // Load Telegram connection
-      const telegramResponse = await fetch(
-        `${API_URL}/companies/${activeCompanyId}/telegram/status`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        }
-      );
-
-      if (telegramResponse.ok) {
-        const telegramData = await telegramResponse.json();
-        setTelegramConnection(telegramData.connection);
+      const result = await fetchSocialManagementAccounts({
+        apiUrl: API_URL,
+        companyId,
+        token,
+      });
+      if (attempt === loadAttemptRef.current) {
+        setAccounts(result.accounts);
+        setTelegramConnection(result.telegramConnection);
       }
     } catch (error) {
       console.error("Error loading accounts:", error);
-      showNotification("error", "Failed to load accounts");
+      if (attempt === loadAttemptRef.current) {
+        setLoadError(error.message || "Failed to load social accounts. Try again.");
+      }
     } finally {
-      setLoading(false);
+      if (attempt === loadAttemptRef.current) setLoading(false);
+    }
+  };
+
+  const handleRetryLoading = () => {
+    if (activeCompanyId) {
+      loadAllAccounts(activeCompanyId);
+    } else {
+      setLoading(true);
+      setLoadError("");
+      refreshCompanies();
     }
   };
 
@@ -439,7 +465,22 @@ export default function SocialManagementPage() {
 
           {/* Accounts Table */}
           <div className="bg-slate-900 border border-slate-800 rounded-lg overflow-hidden">
-            {filteredAccounts.length === 0 ? (
+            {loadError && (
+              <div className="p-8 text-center" role="alert">
+                <AlertCircle size={40} className="mx-auto text-red-400 mb-3" />
+                <p className="font-medium text-red-300">Could not load accounts</p>
+                <p className="mx-auto mt-2 max-w-lg text-sm text-slate-400">{loadError}</p>
+                <button
+                  type="button"
+                  onClick={handleRetryLoading}
+                  className="mt-5 inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
+                >
+                  <RefreshCw size={16} />
+                  Retry
+                </button>
+              </div>
+            )}
+            {filteredAccounts.length === 0 ? loadError ? null : (
               <div className="p-12 text-center">
                 <AlertCircle size={48} className="mx-auto text-slate-600 mb-4" />
                 <p className="text-slate-400 mb-4">No accounts found</p>

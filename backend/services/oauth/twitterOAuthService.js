@@ -120,6 +120,29 @@ class TwitterOAuthService extends BaseOAuthService {
     }
   }
 
+  static async handleCallback(code, state) {
+    const context = await this.validateState(state, "twitter");
+    if (!context) return { success: false, message: "Invalid or expired authorization state" };
+    if (!context.codeVerifier) {
+      return { success: false, message: "Authorization verification failed. Please try again." };
+    }
+
+    const tokenData = await this.exchangeCode(code, context.codeVerifier);
+    const accountData = await this.getUserInfo(tokenData.accessToken);
+    const account = await this.saveAccount(
+      context.companyId,
+      context.userId,
+      accountData,
+      tokenData
+    );
+
+    return {
+      success: true,
+      accountName: account.accountName,
+      companyId: context.companyId,
+    };
+  }
+
   /**
    * Save connected account
    */

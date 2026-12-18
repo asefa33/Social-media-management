@@ -11,10 +11,12 @@ import {
   History,
   Link2,
   RefreshCw,
+  Search,
   Send,
   ShieldAlert,
   Unplug,
   Users,
+  X,
 } from "lucide-react";
 
 import AdminGuard from "../../../../components/admin/AdminGuard";
@@ -24,6 +26,8 @@ import {
   getAdminCompany,
   getAdminCompanyActivity,
   getAdminCompanySocialAccounts,
+  searchAdminUsers,
+  updateAdminCompany,
   updateAdminCompanyStatus,
 } from "../../../../lib/adminCompany";
 import {
@@ -51,6 +55,12 @@ function CompanyDetailsPage() {
   const [successMessage, setSuccessMessage] = useState("");
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [disconnectingId, setDisconnectingId] = useState(null);
+  const [showOwnerForm, setShowOwnerForm] = useState(false);
+  const [ownerSearch, setOwnerSearch] = useState("");
+  const [ownerResults, setOwnerResults] = useState([]);
+  const [selectedOwner, setSelectedOwner] = useState(null);
+  const [searchingOwners, setSearchingOwners] = useState(false);
+  const [assigningOwner, setAssigningOwner] = useState(false);
 
   const loadDetails = useCallback(async () => {
     if (!companyId) return;
@@ -85,6 +95,40 @@ function CompanyDetailsPage() {
     loadDetails();
   }, [loadDetails]);
 
+  useEffect(() => {
+    if (!showOwnerForm || ownerSearch.trim().length < 2) {
+      setOwnerResults([]);
+      return undefined;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setSearchingOwners(true);
+      try {
+        const result = await searchAdminUsers({
+          search: ownerSearch.trim(),
+          page: 1,
+          limit: 10,
+        });
+        if (!cancelled) {
+          setOwnerResults(Array.isArray(result.data) ? result.data : []);
+        }
+      } catch (searchError) {
+        if (!cancelled) {
+          setActionError(searchError.message || "Could not search users.");
+          setOwnerResults([]);
+        }
+      } finally {
+        if (!cancelled) setSearchingOwners(false);
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [ownerSearch, showOwnerForm]);
+
   const handleStatusChange = async () => {
     if (!company) return;
 
@@ -114,6 +158,31 @@ function CompanyDetailsPage() {
       );
     } finally {
       setUpdatingStatus(false);
+    }
+  };
+
+  const handleAssignOwner = async () => {
+    if (!company || !selectedOwner?._id || assigningOwner) return;
+    const confirmed = window.confirm(
+      `Assign ${selectedOwner.name} (${selectedOwner.email}) as the owner of "${company.name}"? The current owner will become a regular member.`
+    );
+    if (!confirmed) return;
+
+    setAssigningOwner(true);
+    setActionError("");
+    setSuccessMessage("");
+    try {
+      await updateAdminCompany(company._id, { ownerUserId: selectedOwner._id });
+      setSuccessMessage(`Company owner changed to ${selectedOwner.name}.`);
+      setShowOwnerForm(false);
+      setOwnerSearch("");
+      setOwnerResults([]);
+      setSelectedOwner(null);
+      await loadDetails();
+    } catch (ownerError) {
+      setActionError(ownerError.message || "Could not change the company owner.");
+    } finally {
+      setAssigningOwner(false);
     }
   };
 
@@ -287,12 +356,25 @@ function CompanyDetailsPage() {
               <Detail label="Owner">
                 {owner ? (
                   <>
-                    <span className="font-semibold text-slate-900 dark:text-white">
+                    <span className="block font-semibold text-slate-900 dark:text-white">
                       {owner.name}
                     </span>
                     <span className="block text-xs text-slate-500 dark:text-slate-400">
                       {owner.email}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowOwnerForm((open) => !open);
+                        setOwnerSearch("");
+                        setOwnerResults([]);
+                        setSelectedOwner(null);
+                        setActionError("");
+                      }}
+                      className="mt-2 text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                      {showOwnerForm ? "Cancel owner change" : "Change owner"}
+                    </button>
                   </>
                 ) : (
                   "—"
@@ -331,6 +413,108 @@ function CompanyDetailsPage() {
                 </dd>
               </div>
             </dl>
+
+            {showOwnerForm && (
+              <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-950/50">
+                <label
+                  htmlFor="new-company-owner"
+                  className="mb-2 block text-sm font-semibold text-slate-800 dark:text-slate-200"
+                >
+                  Search for a registered user
+                </label>
+                {selectedOwner ? (
+                  <div className="flex items-center justify-between rounded-lg border border-green-200 bg-green-50 p-3 dark:border-green-900 dark:bg-green-950/30">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                        {selectedOwner.name}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {selectedOwner.email}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedOwner(null)}
+                      aria-label="Clear selected owner"
+                      className="rounded-lg p-2 text-slate-500 hover:bg-white dark:hover:bg-slate-800"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="relative">
+                      <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        id="new-company-owner"
+                        value={ownerSearch}
+                        onChange={(event) => setOwnerSearch(event.target.value)}
+                        placeholder="Search by name or email (2+ characters)"
+                        className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+                    {searchingOwners && (
+                      <p className="mt-2 text-xs text-slate-500">Searching users…</p>
+                    )}
+                    {ownerResults.length > 0 && (
+                      <div className="mt-2 max-h-52 overflow-y-auto rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+                        {ownerResults.map((user) => (
+                          <button
+                            key={user._id}
+                            type="button"
+                            onClick={() => setSelectedOwner(user)}
+                            className="flex w-full items-center justify-between border-b border-slate-100 p-3 text-left last:border-0 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
+                          >
+                            <span>
+                              <span className="block text-sm font-medium text-slate-900 dark:text-white">
+                                {user.name}
+                              </span>
+                              <span className="block text-xs text-slate-500 dark:text-slate-400">
+                                {user.email}
+                              </span>
+                            </span>
+                            <span className="text-xs font-semibold text-blue-600 dark:text-blue-400">
+                              Select
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {ownerSearch.trim().length >= 2 &&
+                      !searchingOwners &&
+                      ownerResults.length === 0 && (
+                        <p className="mt-2 text-xs text-slate-500">
+                          No eligible registered users found.
+                        </p>
+                      )}
+                  </>
+                )}
+
+                <div className="mt-4 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowOwnerForm(false);
+                      setSelectedOwner(null);
+                      setOwnerSearch("");
+                    }}
+                    disabled={assigningOwner}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-white disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAssignOwner}
+                    disabled={assigningOwner || !selectedOwner?._id || String(selectedOwner?._id) === String(owner?._id)}
+                    className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {assigningOwner && <RefreshCw className="h-4 w-4 animate-spin" />}
+                    {assigningOwner ? "Saving…" : "Save owner change"}
+                  </button>
+                </div>
+              </div>
+            )}
           </section>
 
           <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">

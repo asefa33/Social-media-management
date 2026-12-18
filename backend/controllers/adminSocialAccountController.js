@@ -719,9 +719,73 @@ const updateSocialAccountStatus = async (req, res) => {
   }
 };
 
+// DELETE /api/admin/social-accounts/:accountId
+// OAuth records use the same soft-delete semantics as company deletion. Telegram
+// connections are removed using the existing company-side deletion semantics.
+const deleteSocialAccount = async (req, res) => {
+  try {
+    const { accountId } = req.params;
+
+    if (!mongoose.isValidObjectId(accountId)) {
+      return badRequest(res, "Invalid social account ID");
+    }
+    if (req.body?.confirm !== true) {
+      return badRequest(res, "Explicit confirmation is required to delete a social account");
+    }
+
+    const oauthAccount = await SocialAccount.findOne({ _id: accountId, deletedAt: null });
+    if (oauthAccount) {
+      const deletedAt = new Date();
+      const result = await SocialAccount.updateOne(
+        { _id: oauthAccount._id, deletedAt: null },
+        {
+          $set: {
+            deletedAt,
+            deletedBy: req.user._id,
+            status: "revoked",
+            isActive: false,
+            platformAccountId: `deleted-${oauthAccount._id}-${deletedAt.getTime()}`,
+          },
+          $unset: { accessToken: "", refreshToken: "" },
+        }
+      );
+      if (result.matchedCount === 0) {
+        return res.status(404).json({ success: false, message: "Social account not found" });
+      }
+      await writeAdminSocialLogs(req, {
+        action: "admin.social_account.deleted",
+        securityType: "admin.social_account.deleted",
+        companyId: oauthAccount.companyId,
+        resourceId: String(oauthAccount._id),
+        metadata: { provider: oauthAccount.platform, resource: oauthAccount.accountName || oauthAccount.username || "", reason: "admin_delete" },
+      });
+      return res.status(200).json({ success: true, message: "Social account deleted successfully" });
+    }
+
+    const telegram = await TelegramConnection.findById(accountId);
+    if (!telegram) {
+      return res.status(404).json({ success: false, message: "Social account not found" });
+    }
+    await telegram.deleteOne();
+    await writeAdminSocialLogs(req, {
+      action: "admin.telegram_connection.deleted",
+      securityType: "admin.telegram_connection.deleted",
+      resourceType: "telegram_connection",
+      companyId: telegram.companyId,
+      resourceId: String(telegram._id),
+      metadata: { provider: TELEGRAM_PLATFORM, resource: telegram.channelTitle || telegram.channelUsername || "", reason: "admin_delete" },
+    });
+    return res.status(200).json({ success: true, message: "Telegram connection deleted successfully" });
+  } catch (error) {
+    console.error("Admin social account delete failed:", error);
+    return res.status(500).json({ success: false, message: "Could not delete social account" });
+  }
+};
+
 module.exports = {
   listSocialAccounts,
   getCompanySocialAccounts,
   disconnectSocialAccount,
   updateSocialAccountStatus,
+  deleteSocialAccount,
 };

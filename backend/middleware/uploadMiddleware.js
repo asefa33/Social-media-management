@@ -1,4 +1,5 @@
 const multer = require("multer");
+const path = require("path");
 
 /**
  * Multer configuration for media uploads
@@ -20,7 +21,6 @@ const ALLOWED_MIME_TYPES = {
     "image/png",
     "image/gif",
     "image/webp",
-    "image/svg+xml",
   ],
   video: [
     "video/mp4",
@@ -40,6 +40,34 @@ const ALLOWED_MIME_TYPES = {
     "text/plain",
     "text/csv",
   ],
+};
+
+const ALLOWED_EXTENSIONS = {
+  "image/jpeg": [".jpg", ".jpeg"],
+  "image/jpg": [".jpg", ".jpeg"],
+  "image/png": [".png"],
+  "image/gif": [".gif"],
+  "image/webp": [".webp"],
+  "video/mp4": [".mp4"],
+  "video/mpeg": [".mpeg", ".mpg"],
+  "video/quicktime": [".mov"],
+  "video/x-msvideo": [".avi"],
+  "video/webm": [".webm"],
+  "application/pdf": [".pdf"],
+  "application/msword": [".doc"],
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
+  "application/vnd.ms-excel": [".xls"],
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
+  "application/vnd.ms-powerpoint": [".ppt"],
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx"],
+  "text/plain": [".txt"],
+  "text/csv": [".csv"],
+};
+
+const uploadValidationError = (message) => {
+  const error = new Error(message);
+  error.statusCode = 400;
+  return error;
 };
 
 /**
@@ -71,10 +99,13 @@ function fileFilter(req, file, cb) {
   ];
 
   if (!allAllowedTypes.includes(file.mimetype)) {
+    return cb(uploadValidationError("File type not allowed"), false);
+  }
+
+  const extension = path.extname(file.originalname || "").toLowerCase();
+  if (!ALLOWED_EXTENSIONS[file.mimetype]?.includes(extension)) {
     return cb(
-      new Error(
-        `File type not allowed. Allowed types: images, videos, documents`
-      ),
+      uploadValidationError("File extension does not match the allowed media type"),
       false
     );
   }
@@ -118,4 +149,6 @@ module.exports = {
   getMediaType,
   ALLOWED_MIME_TYPES,
   MAX_FILE_SIZE,
+  fileFilter,
+  ALLOWED_EXTENSIONS,
 };

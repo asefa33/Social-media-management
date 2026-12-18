@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  Trash2,
   Unplug,
   X,
 } from "lucide-react";
@@ -18,6 +19,7 @@ import AdminGuard from "../../../components/admin/AdminGuard";
 import AdminNav from "../../../components/admin/AdminNav";
 import {
   disconnectAdminSocialAccount,
+  deleteAdminSocialAccount,
   getAdminCompanies,
   getAdminSocialAccounts,
   updateAdminSocialAccountStatus,
@@ -69,6 +71,7 @@ function AdminSocialAccountsPage() {
   const [actionError, setActionError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [disconnectingId, setDisconnectingId] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
   const [statusUpdatingId, setStatusUpdatingId] = useState(null);
   const [selectedAccount, setSelectedAccount] = useState(null);
 
@@ -200,6 +203,28 @@ function AdminSocialAccountsPage() {
       setActionError(error.message || "Could not update the account status.");
     } finally {
       setStatusUpdatingId(null);
+    }
+  };
+
+  const handleDelete = async (account) => {
+    const label = account.accountName || account.username || account._id;
+    const confirmed = window.confirm(
+      `Delete the ${ADMIN_PLATFORM_LABELS[account.platform] || account.platform} account "${label}" from ${account.company?.name || "this company"}? This permanently removes the connection from active account views and clears stored OAuth credentials. The company will need to connect it again to publish.`
+    );
+    if (!confirmed) return;
+
+    setDeletingId(account._id);
+    setActionError("");
+    setSuccessMessage("");
+    try {
+      await deleteAdminSocialAccount(account._id);
+      setSuccessMessage(`Account "${label}" deleted.`);
+      setSelectedAccount(null);
+      await loadAccounts(pagination.page);
+    } catch (error) {
+      setActionError(error.message || "Could not delete the account.");
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -544,6 +569,20 @@ function AdminSocialAccountsPage() {
                                   Disconnect
                                 </button>
                               )}
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(account)}
+                                disabled={deletingId === account._id}
+                                title="Delete account"
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-red-950/50 dark:text-red-300"
+                              >
+                                {deletingId === account._id ? (
+                                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                )}
+                                Delete
+                              </button>
                             </div>
                           </td>
                         </tr>
@@ -591,7 +630,9 @@ function AdminSocialAccountsPage() {
           onClose={() => setSelectedAccount(null)}
           onDisconnect={handleDisconnect}
           onToggleStatus={handleToggleStatus}
+          onDelete={handleDelete}
           disconnecting={disconnectingId === selectedAccount._id}
+          deleting={deletingId === selectedAccount._id}
           statusUpdating={statusUpdatingId === selectedAccount._id}
         />
       )}
@@ -632,7 +673,9 @@ function AccountDetailsModal({
   onClose,
   onDisconnect,
   onToggleStatus,
+  onDelete,
   disconnecting,
+  deleting,
   statusUpdating,
 }) {
   const health = getHealthBadge(account.health?.state);
@@ -824,6 +867,15 @@ function AccountDetailsModal({
               Disconnect account
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => onDelete(account)}
+            disabled={deleting}
+            className="inline-flex items-center gap-2 rounded-xl bg-red-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {deleting ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+            Delete account
+          </button>
         </div>
       </div>
     </div>

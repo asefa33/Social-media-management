@@ -354,6 +354,22 @@ const socialAccountRequest = async (path, options = {}) => {
 };
 
 export const getSocialAccountAuthUrl = async (companyId, platform, accountIdentifier) => {
+  if (!companyId || ["undefined", "null"].includes(String(companyId))) {
+    throw new Error("Select an active company before connecting a social account.");
+  }
+
+  const supportedPlatforms = new Set([
+    "facebook",
+    "instagram",
+    "linkedin",
+    "youtube",
+    "tiktok",
+    "twitter",
+  ]);
+  if (!supportedPlatforms.has(platform)) {
+    throw new Error("This social platform is not supported.");
+  }
+
   const data = await socialAccountRequest(`/${platform}/auth-url`, {
     method: "POST",
     body: JSON.stringify({
@@ -361,6 +377,17 @@ export const getSocialAccountAuthUrl = async (companyId, platform, accountIdenti
       ...(accountIdentifier ? { accountIdentifier } : {}),
     }),
   });
+
+  let parsedAuthUrl;
+  try {
+    parsedAuthUrl = new URL(data.authUrl);
+  } catch {
+    throw new Error("The authorization service did not return a valid URL.");
+  }
+
+  if (parsedAuthUrl.protocol !== "https:") {
+    throw new Error("The authorization service returned an insecure URL.");
+  }
 
   return { authUrl: data.authUrl, state: data.state };
 };

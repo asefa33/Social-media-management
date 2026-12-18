@@ -320,7 +320,7 @@ const dangerSolidButton =
   "inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60";
 
 export default function CompanySocialAccountsPage() {
-  const { activeCompanyId, permissions, can, loading: shellLoading } =
+  const { activeCompanyId, setActiveCompany, permissions, can, loading: shellLoading } =
     useCompany();
 
   const [state, setState] = useState({
@@ -411,6 +411,19 @@ export default function CompanySocialAccountsPage() {
   }, [loadAccounts]);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const oauthStatus = params.get("oauth");
+    if (oauthStatus === "success") {
+      setNotice({ type: "success", message: "Social account connected successfully." });
+    } else if (oauthStatus === "error") {
+      setNotice({
+        type: "error",
+        message: params.get("message") || "Authorization did not complete.",
+      });
+    }
+  }, []);
+
+  useEffect(() => {
     const handleMessage = (event) => {
       if (event.origin !== window.location.origin) return;
 
@@ -425,6 +438,11 @@ export default function CompanySocialAccountsPage() {
       setConnectingPlatform(null);
 
       if (data.type === "oauth-success") {
+        if (data.companyId && String(data.companyId) !== String(activeCompanyId)) {
+          setActiveCompany(data.companyId);
+        } else {
+          loadAccounts();
+        }
         const platformName =
           PLATFORM_LABELS[data.platform] || data.platform || "Account";
         setNotice({
@@ -433,8 +451,10 @@ export default function CompanySocialAccountsPage() {
             data.account ? `: ${data.account}` : ""
           }.`,
         });
-        loadAccounts();
       } else {
+        if (data.companyId && String(data.companyId) !== String(activeCompanyId)) {
+          setActiveCompany(data.companyId);
+        }
         setNotice({
           type: "error",
           message: data.message || "Authorization did not complete.",
@@ -448,10 +468,17 @@ export default function CompanySocialAccountsPage() {
       window.removeEventListener("message", handleMessage);
       clearPopupWatcher();
     };
-  }, [loadAccounts, closePopup, clearPopupWatcher]);
+  }, [loadAccounts, closePopup, clearPopupWatcher, activeCompanyId, setActiveCompany]);
 
   const handleConnect = async (platform) => {
-    if (!activeCompanyId || !canConnect || connectingPlatform) return;
+    if (!activeCompanyId) {
+      setNotice({
+        type: "error",
+        message: "Select an active company before connecting a social account.",
+      });
+      return;
+    }
+    if (!canConnect || connectingPlatform) return;
 
     setConnectingPlatform(platform);
     setNotice(null);
@@ -524,6 +551,9 @@ export default function CompanySocialAccountsPage() {
         return;
       }
 
+      if (!authUrl) {
+        throw new Error("The authorization service did not return a valid URL.");
+      }
       popupRef.current.location.replace(authUrl);
 
       setNotice({

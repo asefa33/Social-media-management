@@ -27,6 +27,30 @@ const swaggerDefinition = {
       description: 'Production server',
     },
   ],
+  paths: {
+    "/api/health": {
+      get: {
+        tags: ["System"],
+        summary: "Check API health",
+        responses: {
+          200: {
+            description: "API is healthy",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    success: { type: "boolean", example: true },
+                    message: { type: "string", example: "Server is healthy" },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
   components: {
     securitySchemes: {
       bearerAuth: {
@@ -219,6 +243,10 @@ const swaggerDefinition = {
     },
   ],
   tags: [
+    {
+      name: 'System',
+      description: 'Service health and status',
+    },
     {
       name: 'Authentication',
       description: 'User authentication and authorization',

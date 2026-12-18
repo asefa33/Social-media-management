@@ -1,15 +1,42 @@
-const { GoogleGenAI } = require("@google/genai");
+﻿const { GoogleGenAI } = require("@google/genai");
+
+const DEFAULT_PRIMARY_MODEL = "gemini-3.6-flash";
+const DEFAULT_FALLBACK_MODELS = Object.freeze([
+  "gemini-3.5-flash",
+  "gemini-3.5-flash-lite",
+]);
+const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
+const DEFAULT_OVERALL_TIMEOUT_MS = 65000;
+const MAX_REQUEST_TIMEOUT_MS = 60000;
+const MAX_OVERALL_TIMEOUT_MS = 120000;
+const MIN_REQUEST_TIMEOUT_MS = 1000;
+const MIN_PROVIDER_REQUEST_TIMEOUT_MS = 10000;
+const MIN_FALLBACK_BUDGET_MS = 10000;
+
+const readTimeout = (value, fallback, min, max) => {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+};
 
 const getConfig = () => {
   const apiKey = process.env.GEMINI_API_KEY;
-  // gemini-3.8-flash is listed for this API key (ModelService.ListModels,
-  // 2026-12-10); the old gemini-3-flash-preview default returns 404.
-  // Generation can return up to 5 variations, so the default budget is 2048.
-  const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+  const model = String(process.env.GEMINI_MODEL || DEFAULT_PRIMARY_MODEL).trim();
   const maxOutputTokens = parseInt(process.env.AI_MAX_OUTPUT_TOKENS, 10) || 2048;
-  const timeoutMs = parseInt(process.env.AI_TIMEOUT_MS, 10) || 30000;
+  const timeoutMs = readTimeout(
+    process.env.AI_TIMEOUT_MS,
+    DEFAULT_REQUEST_TIMEOUT_MS,
+    MIN_REQUEST_TIMEOUT_MS,
+    MAX_REQUEST_TIMEOUT_MS
+  );
+  const overallTimeoutMs = readTimeout(
+    process.env.AI_OVERALL_TIMEOUT_MS,
+    Math.max(DEFAULT_OVERALL_TIMEOUT_MS, timeoutMs + 5000),
+    MIN_REQUEST_TIMEOUT_MS,
+    MAX_OVERALL_TIMEOUT_MS
+  );
 
-  return { apiKey, model, maxOutputTokens, timeoutMs };
+  return { apiKey, model, maxOutputTokens, timeoutMs, overallTimeoutMs };
 };
 
 const extractText = (response) => {
@@ -57,6 +84,9 @@ const categorizeError = (error) => {
     (value) => typeof value === "number"
   );
   const message = String(error?.message || "");
+  const errorCode = String(
+    error?.code || error?.error?.code || error?.statusText || ""
+  ).toUpperCase();
 
   if (status === 401 || status === 403) {
     return { category: "authentication", status: 502, message: "AI provider authentication failed" };
@@ -71,12 +101,25 @@ const categorizeError = (error) => {
   }
 
   if (
+    status === 504 ||
+    errorCode === "DEADLINE_EXCEEDED" ||
+    /deadline expired/i.test(message)
+  ) {
+    return { category: "deadline_exceeded", status: 504, message: "Gemini could not complete the request before its deadline" };
+  }
+
+  if (
     error?.name === "GeminiTimeoutError" ||
+    error?.name === "GeminiOverallTimeoutError" ||
     error?.name === "APIConnectionTimeoutError" ||
     error?.code === "ETIMEDOUT" ||
     /timeout/i.test(message)
   ) {
     return { category: "timeout", status: 504, message: "AI provider request timed out" };
+  }
+
+  if (error?.name === "GeminiInvalidResponseError") {
+    return { category: "invalid_response", status: 502, message: "AI provider returned an invalid response" };
   }
 
   if (typeof status === "number" && status >= 500) {
@@ -206,95 +249,43 @@ const logProviderError = ({
   }
 };
 
-const MAX_ATTEMPTS = 3;
-const RETRY_BASE_DELAY_MS = 500;
-const MAX_RETRY_DELAY_MS = 5000;
-const MIN_ATTEMPT_BUDGET_MS = 1000;
-const RETRYABLE_UPSTREAM_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
-const RETRYABLE_NETWORK_CODES = new Set([
-  "ECONNRESET",
-  "ECONNREFUSED",
-  "EAI_AGAIN",
-  "EPIPE",
-]);
+const getFallbackModels = (primaryModel) => {
+  const list = String(process.env.GEMINI_FALLBACK_MODELS || "").trim();
+  const single = String(process.env.GEMINI_FALLBACK_MODEL || "").trim();
+  const configured = list
+    ? list.split(",").map((model) => model.trim()).filter(Boolean)
+    : single
+      ? [single]
+      : ["gemini-3.6-flash", ...DEFAULT_FALLBACK_MODELS];
 
-const parseRetryAfterMs = (value) => {
-  const text = String(value || "").trim();
-
-  if (!text) return null;
-  if (/^\d+$/.test(text)) return Number(text) * 1000;
-
-  const timestamp = Date.parse(text);
-
-  if (Number.isNaN(timestamp)) return null;
-
-  return Math.max(0, timestamp - Date.now());
+  return [...new Set(configured)].filter((model) => model && model !== primaryModel);
 };
 
-const isRetryableFailure = (mapped, error, diagnostics) => {
-  if (
-    mapped.category === "authentication" ||
-    mapped.category === "invalid_request" ||
-    mapped.category === "configuration" ||
-    // A timed-out request may still be generating upstream; retrying would duplicate it.
-    mapped.category === "timeout"
-  ) {
-    return false;
-  }
-
-  if (diagnostics.upstreamStatus !== null) {
-    return RETRYABLE_UPSTREAM_STATUSES.has(diagnostics.upstreamStatus);
-  }
-
-  const code = String(error?.code || error?.cause?.code || "");
-
-  return RETRYABLE_NETWORK_CODES.has(code);
-};
-
-const DEFAULT_FALLBACK_MODEL = "gemini-3.6-flash";
-const MIN_FALLBACK_BUDGET_MS = 2000;
-const AVAILABILITY_STATUSES = new Set([500, 502, 503, 504]);
-
-const getFallbackModel = (primaryModel) => {
-  const configured = String(process.env.GEMINI_FALLBACK_MODEL || "").trim();
-  const fallback = configured || DEFAULT_FALLBACK_MODEL;
-
-  return fallback && fallback !== primaryModel ? fallback : "";
-};
-
-// Fallback is only for transient availability failures. Quota/rate limits,
-// auth, invalid requests and timeouts must not trigger a different model.
 const isFallbackEligible = (mapped, diagnostics) =>
-  mapped.category === "unavailable" &&
-  AVAILABILITY_STATUSES.has(diagnostics.upstreamStatus);
+  [500, 502, 503, 504].includes(diagnostics.upstreamStatus) ||
+  mapped.category === "deadline_exceeded" ||
+  mapped.category === "unavailable";
 
-const getRetryDelayMs = (attemptNumber, retryAfterMs) => {
-  if (Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
-    return retryAfterMs;
+const toSuccessResult = (response, model, startedAt) => {
+  const text = extractText(response);
+  if (!text.trim()) {
+    const error = new Error("AI provider returned an invalid response");
+    error.name = "GeminiInvalidResponseError";
+    throw error;
   }
-
-  const backoff = RETRY_BASE_DELAY_MS * 2 ** (attemptNumber - 1);
-  const capped = Math.min(MAX_RETRY_DELAY_MS, backoff);
-
-  // Equal jitter: half fixed, half random, so retries do not stampede upstream.
-  return Math.round(capped / 2 + Math.random() * (capped / 2));
-};
-
-const sleepWithCancel = (ms) => {
-  let timerId;
-
-  const promise = new Promise((resolve) => {
-    timerId = setTimeout(resolve, ms);
-  });
 
   return {
-    promise,
-    cancel: () => clearTimeout(timerId),
+    ok: true,
+    text,
+    usage: normalizeUsage(response?.usageMetadata),
+    latencyMs: Date.now() - startedAt,
+    model,
+    provider: "gemini",
   };
 };
 
 const generateContent = async ({ instructions, input }) => {
-  const { apiKey, model, maxOutputTokens, timeoutMs } = getConfig();
+  const { apiKey, model, maxOutputTokens, timeoutMs, overallTimeoutMs } = getConfig();
 
   if (!apiKey) {
     return {
@@ -339,125 +330,101 @@ const generateContent = async ({ instructions, input }) => {
   }
 
   const startedAt = Date.now();
-  const deadlineAt = startedAt + timeoutMs;
-  let timeoutId;
-
-  const timeoutPromise = new Promise((_, reject) => {
-    timeoutId = setTimeout(() => {
-      const error = new Error("AI provider request timed out");
-      error.name = "GeminiTimeoutError";
-      reject(error);
-    }, timeoutMs);
+  const deadlineAt = startedAt + overallTimeoutMs;
+  const activeControllers = new Set();
+  let overallTimer;
+  let overallReject;
+  const overallError = () => {
+    const error = new Error("AI generation exceeded its overall deadline");
+    error.name = "GeminiOverallTimeoutError";
+    return error;
+  };
+  const overallPromise = new Promise((_, reject) => {
+    overallReject = reject;
+    overallTimer = setTimeout(() => {
+      reject(overallError());
+      for (const controller of activeControllers) controller.abort();
+    }, overallTimeoutMs);
   });
+  // This promise is raced below and also needs a handler while calls are between models.
+  overallPromise.catch(() => {});
 
-  const requestOnce = (modelToUse) =>
-    Promise.race([
-      client.models.generateContent({
-        model: modelToUse,
-        contents: input,
-        config: {
-          systemInstruction: instructions,
-          maxOutputTokens,
-        },
-      }),
-      timeoutPromise,
-    ]);
+  const requestOnce = async (modelToUse) => {
+    const remainingMs = deadlineAt - Date.now();
+
+    // Google Gemini rejects manually configured HTTP deadlines below 10 seconds.
+    // Never send a provider request when the overall budget cannot support that minimum.
+    if (remainingMs < MIN_PROVIDER_REQUEST_TIMEOUT_MS) {
+      throw overallError();
+    }
+
+    const controller = new AbortController();
+    activeControllers.add(controller);
+
+    // The SDK timeout must be at least 10 seconds, while the local timeout
+    // still respects the configured AI_TIMEOUT_MS value.
+    const requestBudgetMs = Math.min(
+      Math.max(timeoutMs, MIN_PROVIDER_REQUEST_TIMEOUT_MS),
+      remainingMs
+    );
+    const localTimeoutMs = Math.min(timeoutMs, remainingMs);
+
+    let requestTimer;
+    const localTimeout = new Promise((_, reject) => {
+      requestTimer = setTimeout(() => {
+        const error = new Error("AI provider request timed out");
+        error.name = "GeminiTimeoutError";
+        reject(error);
+        controller.abort();
+      }, localTimeoutMs);
+    });
+    try {
+      return await Promise.race([
+        client.models.generateContent({
+          model: modelToUse,
+          contents: input,
+          config: {
+            systemInstruction: instructions,
+            maxOutputTokens,
+            abortSignal: controller.signal,
+            httpOptions: { timeout: requestBudgetMs },
+          },
+        }),
+        localTimeout,
+        overallPromise,
+      ]);
+    } finally {
+      clearTimeout(requestTimer);
+      activeControllers.delete(controller);
+    }
+  };
 
   try {
-    let lastFailure = null;
+    let finalFailure = null;
+    let finalModel = model;
+    const models = [model, ...getFallbackModels(model)];
 
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    for (let index = 0; index < models.length; index += 1) {
+      const modelToUse = models[index];
       try {
-        const response = await requestOnce(model);
-
-        return {
-          ok: true,
-          text: extractText(response),
-          usage: normalizeUsage(response?.usageMetadata),
-          latencyMs: Date.now() - startedAt,
-          model,
-          provider: "gemini",
-        };
+        const response = await requestOnce(modelToUse);
+        return toSuccessResult(response, modelToUse, startedAt);
       } catch (error) {
         const mapped = categorizeError(error);
         const diagnostics = extractDiagnostics(error);
-        lastFailure = { mapped, diagnostics };
-
-        if (
-          attempt >= MAX_ATTEMPTS ||
-          !isRetryableFailure(mapped, error, diagnostics)
-        ) {
-          break;
-        }
-
-        const delayMs = getRetryDelayMs(
-          attempt,
-          parseRetryAfterMs(diagnostics.retryAfter)
-        );
-        const remainingMs = deadlineAt - Date.now();
-
-        if (delayMs + MIN_ATTEMPT_BUDGET_MS > remainingMs) {
-          break;
-        }
-
-        const wait = sleepWithCancel(delayMs);
-        let readyToRetry = false;
-
-        try {
-          await Promise.race([wait.promise, timeoutPromise]);
-          readyToRetry = true;
-        } catch {
-          // Overall timeout elapsed during backoff; report the upstream failure.
-        } finally {
-          wait.cancel();
-        }
-
-        if (!readyToRetry) break;
+        finalFailure = { mapped, diagnostics };
+        finalModel = modelToUse;
+        const hasFallback = index + 1 < models.length;
+        const fallbackTimeAvailable = deadlineAt - Date.now() >= MIN_FALLBACK_BUDGET_MS;
+        if (!hasFallback || !isFallbackEligible(mapped, diagnostics) || !fallbackTimeAvailable) break;
       }
     }
 
-    let finalFailure = lastFailure;
-    let finalModel = model;
-
-    if (
-      lastFailure &&
-      isFallbackEligible(lastFailure.mapped, lastFailure.diagnostics) &&
-      deadlineAt - Date.now() >= MIN_FALLBACK_BUDGET_MS
-    ) {
-      const fallbackModel = getFallbackModel(model);
-
-      if (fallbackModel) {
-        // Record why the primary model was abandoned before trying the fallback.
-        logProviderError({
-          category: lastFailure.mapped.category,
-          upstreamStatus: lastFailure.diagnostics.upstreamStatus,
-          errorCode: lastFailure.diagnostics.errorCode,
-          requestId: lastFailure.diagnostics.requestId,
-          retryAfter: lastFailure.diagnostics.retryAfter,
-          detail: lastFailure.diagnostics.detail,
-          latencyMs: Date.now() - startedAt,
-          model,
-        });
-
-        try {
-          const response = await requestOnce(fallbackModel);
-
-          return {
-            ok: true,
-            text: extractText(response),
-            usage: normalizeUsage(response?.usageMetadata),
-            latencyMs: Date.now() - startedAt,
-            model: fallbackModel,
-            provider: "gemini",
-          };
-        } catch (error) {
-          finalFailure = {
-            mapped: categorizeError(error),
-            diagnostics: extractDiagnostics(error),
-          };
-          finalModel = fallbackModel;
-        }
-      }
+    if (!finalFailure) {
+      finalFailure = {
+        mapped: categorizeError(overallError()),
+        diagnostics: extractDiagnostics(overallError()),
+      };
     }
 
     const { mapped, diagnostics } = finalFailure;
@@ -482,7 +449,8 @@ const generateContent = async ({ instructions, input }) => {
       provider: "gemini",
     };
   } finally {
-    clearTimeout(timeoutId);
+    clearTimeout(overallTimer);
+    if (Date.now() >= deadlineAt) overallReject?.(overallError());
   }
 };
 
@@ -492,3 +460,5 @@ module.exports = {
   categorizeError,
   extractDiagnostics,
 };
+
+

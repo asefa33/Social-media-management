@@ -128,6 +128,27 @@ class LinkedInOAuthService extends BaseOAuthService {
     }
   }
 
+  static async handleCallback(code, state) {
+    const context = await this.validateState(state, "linkedin");
+    if (!context) return { success: false, message: "Invalid or expired authorization state" };
+
+    const tokenData = await this.exchangeCode(code);
+    const accountData = await this.getUserProfile(tokenData.accessToken);
+    accountData.profileImage = await this.getProfilePicture(tokenData.accessToken);
+    const account = await this.saveAccount(
+      context.companyId,
+      context.userId,
+      accountData,
+      tokenData
+    );
+
+    return {
+      success: true,
+      accountName: account.accountName,
+      companyId: context.companyId,
+    };
+  }
+
   /**
    * Save connected account
    */

@@ -1,6 +1,7 @@
 process.env.JWT_SECRET = 'test-secret-social-account-permissions';
 process.env.SOCIAL_TOKEN_ENCRYPTION_KEY =
   'test-social-token-encryption-key-1234567890';
+process.env.CLIENT_URL = 'http://localhost:3000';
 
 jest.mock('../../services/oauth/metaOAuthService', () => ({
   getAuthUrl: jest.fn(),
@@ -186,15 +187,21 @@ describe('company social account permissions', () => {
 
     accountA = await createAccount(companyA._id);
 
-    metaOAuthService.getAuthUrl.mockResolvedValue({
-      url: 'https://facebook.example/oauth',
-      state: 'oauth-state',
-    });
+    metaOAuthService.getAuthUrl.mockResolvedValue(
+      'https://www.facebook.com/v18.0/dialog/oauth?state=oauth-state'
+    );
     [linkedinOAuthService, youtubeOAuthService, tiktokOAuthService, twitterOAuthService]
       .forEach((service) => {
-        service.getAuthUrl.mockResolvedValue({
-          url: 'https://provider.example/oauth',
-          state: 'oauth-state',
+        service.getAuthUrl.mockResolvedValue(
+          'https://provider.example/oauth?state=oauth-state'
+        );
+      });
+    [metaOAuthService, linkedinOAuthService, youtubeOAuthService, tiktokOAuthService, twitterOAuthService]
+      .forEach((service) => {
+        service.handleCallback.mockResolvedValue({
+          success: true,
+          accountName: 'Connected Account',
+          companyId: String(companyA._id),
         });
       });
     linkedinOAuthService.refreshToken.mockResolvedValue({
@@ -223,7 +230,9 @@ describe('company social account permissions', () => {
         tokens.owner
       );
       expect(connect.status).toBe(200);
-      expect(connect.body.authUrl).toBe('https://facebook.example/oauth');
+      expect(connect.body.authUrl).toBe(
+        'https://www.facebook.com/v18.0/dialog/oauth?state=oauth-state'
+      );
 
       const manage = await auth(
         request(app)
@@ -295,6 +304,49 @@ describe('company social account permissions', () => {
         expect(res.body.success).toBe(true);
         expect(res.body.authUrl).toMatch(/^https:\/\//);
         expect(res.body.state).toBeTruthy();
+
+        const service = platform === 'facebook' || platform === 'instagram'
+          ? metaOAuthService
+          : {
+              linkedin: linkedinOAuthService,
+              youtube: youtubeOAuthService,
+              tiktok: tiktokOAuthService,
+              twitter: twitterOAuthService,
+            }[platform];
+        const expectedArgs = [users.admin._id, String(companyA._id)];
+        if (platform === 'facebook' || platform === 'instagram') {
+          expectedArgs.push(platform);
+        }
+        expect(service.getAuthUrl).toHaveBeenCalledWith(...expectedArgs);
+        expect(res.body.authUrl).not.toContain('undefined');
+      }
+    );
+
+    test.each(['facebook', 'instagram', 'linkedin', 'youtube', 'tiktok', 'twitter'])(
+      'returns from %s OAuth to the validated company workspace',
+      async (platform) => {
+        const res = await request(app)
+          .get(`/api/social-accounts/${platform}/callback?code=oauth-code&state=oauth-state`)
+          .expect(302);
+        const redirect = new URL(res.headers.location);
+        const service = platform === 'facebook' || platform === 'instagram'
+          ? metaOAuthService
+          : {
+              linkedin: linkedinOAuthService,
+              youtube: youtubeOAuthService,
+              tiktok: tiktokOAuthService,
+              twitter: twitterOAuthService,
+            }[platform];
+
+        expect(redirect.origin).toBe('http://localhost:3000');
+        expect(redirect.pathname).toBe('/oauth-callback');
+        expect(redirect.searchParams.get('success')).toBe(platform);
+        expect(redirect.searchParams.get('companyId')).toBe(String(companyA._id));
+        expect(service.handleCallback).toHaveBeenCalledWith(
+          'oauth-code',
+          'oauth-state',
+          platform
+        );
       }
     );
 

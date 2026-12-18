@@ -71,7 +71,7 @@ describe("adminCompanyController", () => {
 
       await listCompanies(req, res);
 
-      expect(Company.find).toHaveBeenCalledWith({});
+      expect(Company.find).toHaveBeenCalledWith({ deletedAt: null });
       expect(query.skip).toHaveBeenCalledWith(0);
       expect(query.limit).toHaveBeenCalledWith(10);
 
@@ -171,13 +171,13 @@ describe("adminCompanyController", () => {
       expect(Company.create).not.toHaveBeenCalled();
     });
 
-    it("should reject an invalid owner ID", async () => {
+    it("should reject an invalid authenticated admin ID", async () => {
       const req = {
         body: {
           name: "Example Company",
           ownerUserId: "not-a-valid-id",
         },
-        user: { _id: "507f1f77bcf86cd799439012" },
+        user: { _id: "not-a-valid-id" },
       };
 
       const res = createResponse();
@@ -188,7 +188,7 @@ describe("adminCompanyController", () => {
       expect(res.json).toHaveBeenCalledWith(
         expect.objectContaining({
           success: false,
-          message: "A valid ownerUserId is required",
+          message: "Authenticated administrator is required",
         })
       );
 

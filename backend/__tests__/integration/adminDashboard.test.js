@@ -38,6 +38,7 @@ describe("admin dashboard endpoints", () => {
   let accountA;
   let accountB;
   let tokens;
+  let companiesCreatedByCreateFlow = [];
 
   beforeAll(async () => {
     mongod = await MongoMemoryServer.create();
@@ -152,6 +153,21 @@ describe("admin dashboard endpoints", () => {
     await mongod.stop();
   });
 
+  afterEach(async () => {
+    if (!companiesCreatedByCreateFlow.length) return;
+    await CompanyMember.deleteMany({
+      companyId: { $in: companiesCreatedByCreateFlow },
+    });
+    await AuditLog.deleteMany({
+      resourceId: { $in: companiesCreatedByCreateFlow.map(String) },
+    });
+    await SocialAccount.deleteMany({
+      companyId: { $in: companiesCreatedByCreateFlow },
+    });
+    await Company.deleteMany({ _id: { $in: companiesCreatedByCreateFlow } });
+    companiesCreatedByCreateFlow = [];
+  });
+
   it("rejects unauthenticated and non-admin access to admin APIs", async () => {
     await request(app).get("/api/admin/overview").expect(401);
 
@@ -169,6 +185,162 @@ describe("admin dashboard endpoints", () => {
       .get("/api/admin/activity-logs")
       .set(auth(tokens.owner))
       .expect(403);
+
+    await request(app)
+      .patch(`/api/admin/companies/${companyA._id}`)
+      .set(auth(tokens.owner))
+      .send({ ownerUserId: String(owner._id) })
+      .expect(403);
+
+    await request(app)
+      .post("/api/admin/companies")
+      .send({ name: "Unauthorized Company" })
+      .expect(401);
+
+    await request(app)
+      .post("/api/admin/companies")
+      .set(auth(tokens.owner))
+      .send({ name: "Unauthorized Company" })
+      .expect(403);
+  });
+
+  it("creates a company once, assigns its owner, and opens its details", async () => {
+    const payload = {
+      name: "Workflow Company",
+      description: "Created by the admin dashboard flow",
+      industry: "Media",
+      website: "https://workflow.example",
+      contactEmail: "workflow@example.com",
+      // This client-supplied value must be ignored in favor of req.user.
+      ownerUserId: String(owner._id),
+      createRequestId: "admin-create-workflow-request-001",
+    };
+
+    const created = await request(app)
+      .post("/api/admin/companies")
+      .set(auth(tokens.admin))
+      .send(payload)
+      .expect(201);
+
+    expect(created.body.success).toBe(true);
+    expect(created.body.data.company.name).toBe(payload.name);
+    expect(created.body.data.company.slug).toBe("workflow-company");
+    expect(created.body.data.company.status).toBe("active");
+    expect(created.body.data.company.creationRequestId).toBeUndefined();
+    expect(created.body.data.owner.email).toBe(admin.email);
+
+    const companyId = created.body.data.company._id;
+    companiesCreatedByCreateFlow.push(companyId);
+    const [storedCompany, membership] = await Promise.all([
+      Company.findById(companyId).select("+creationRequestId").lean(),
+      CompanyMember.findOne({ companyId, userId: admin._id }).lean(),
+    ]);
+    expect(storedCompany.creationRequestId).toBe(payload.createRequestId);
+    expect(String(storedCompany.ownerUserId)).toBe(String(admin._id));
+    expect(membership).toMatchObject({ role: "owner", status: "active" });
+    expect(String(membership.userId)).toBe(String(admin._id));
+
+    const replay = await request(app)
+      .post("/api/admin/companies")
+      .set(auth(tokens.admin))
+      .send(payload)
+      .expect(200);
+    expect(replay.body.data.company._id).toBe(companyId);
+    expect(await Company.countDocuments({ creationRequestId: payload.createRequestId })).toBe(1);
+
+    const connectedAccount = await SocialAccount.create({
+      companyId,
+      platform: "facebook",
+      platformAccountId: "owner-transfer-page",
+      accountName: "Owner Transfer Page",
+      accessToken: "test-token",
+      connectedBy: admin._id,
+      status: "connected",
+    });
+
+    await request(app)
+      .patch(`/api/admin/companies/${companyId}`)
+      .set(auth(tokens.admin))
+      .send({ ownerUserId: String(owner._id) })
+      .expect(200);
+
+    const [reassignedCompany, previousOwnerMembership, newOwnerMembership] =
+      await Promise.all([
+        Company.findById(companyId).lean(),
+        CompanyMember.findOne({ companyId, userId: admin._id }).lean(),
+        CompanyMember.findOne({ companyId, userId: owner._id }).lean(),
+      ]);
+    expect(String(reassignedCompany.ownerUserId)).toBe(String(owner._id));
+    expect(reassignedCompany.description).toBe(payload.description);
+    expect(previousOwnerMembership).toMatchObject({
+      role: "member",
+      status: "active",
+      permissionGrants: [],
+      permissionDenials: [],
+    });
+    expect(newOwnerMembership).toMatchObject({
+      role: "owner",
+      status: "active",
+      permissionGrants: [],
+      permissionDenials: [],
+    });
+    expect(String(newOwnerMembership.permissionPreset)).toBe("default");
+    expect(await SocialAccount.findById(connectedAccount._id)).toBeTruthy();
+
+    const ownerAudit = await AuditLog.findOne({
+      action: "admin.company.owner_changed",
+      resourceId: String(companyId),
+    }).lean();
+    expect(ownerAudit).toBeTruthy();
+    expect(String(ownerAudit.actorUserId)).toBe(String(admin._id));
+
+    const details = await request(app)
+      .get(`/api/admin/companies/${companyId}`)
+      .set(auth(tokens.admin))
+      .expect(200);
+    expect(details.body.data.name).toBe(payload.name);
+    expect(String(details.body.data.ownerUserId._id)).toBe(String(owner._id));
+
+    const secondDistinctRequest = await request(app)
+      .post("/api/admin/companies")
+      .set(auth(tokens.admin))
+      .send({ ...payload, createRequestId: "admin-create-workflow-request-002" })
+      .expect(201);
+    companiesCreatedByCreateFlow.push(secondDistinctRequest.body.data.company._id);
+    expect(secondDistinctRequest.body.data.company.slug).toBe("workflow-company-2");
+  });
+
+  it("returns validation errors for invalid company creation fields", async () => {
+    const invalidName = await request(app)
+      .post("/api/admin/companies")
+      .set(auth(tokens.admin))
+      .send({ ownerUserId: String(owner._id) })
+      .expect(400);
+    expect(invalidName.body.message).toMatch(/name is required/i);
+
+    const invalidWebsite = await request(app)
+      .post("/api/admin/companies")
+      .set(auth(tokens.admin))
+      .send({
+        name: "Invalid URL Company",
+        ownerUserId: String(owner._id),
+        website: "javascript:alert(1)",
+      })
+      .expect(400);
+    expect(invalidWebsite.body.message).toMatch(/website url/i);
+    expect(await Company.countDocuments({ name: "Invalid URL Company" })).toBe(0);
+
+    const invalidDescription = await request(app)
+      .post("/api/admin/companies")
+      .set(auth(tokens.admin))
+      .send({
+        name: "Invalid Description Company",
+        ownerUserId: String(owner._id),
+        description: "x".repeat(1001),
+      })
+      .expect(400);
+    expect(invalidDescription.body.message).toMatch(/description/i);
+    expect(await Company.countDocuments({ name: "Invalid Description Company" })).toBe(0);
   });
 
   it("returns real overview metrics excluding soft-deleted companies", async () => {
@@ -643,5 +815,54 @@ describe("admin dashboard endpoints", () => {
       .expect(409);
 
     expect(res.body.message).toMatch(/connected accounts/i);
+  });
+
+  it("requires confirmation and safely deletes OAuth accounts without changing ownership", async () => {
+    await request(app)
+      .delete(`/api/admin/social-accounts/${accountB._id}`)
+      .set(auth(tokens.admin))
+      .send({})
+      .expect(400);
+
+    const res = await request(app)
+      .delete(`/api/admin/social-accounts/${accountB._id}`)
+      .set(auth(tokens.admin))
+      .send({ confirm: true })
+      .expect(200);
+    expect(res.body.success).toBe(true);
+
+    const stored = await SocialAccount.findById(accountB._id)
+      .select("+accessToken +refreshToken")
+      .lean();
+    expect(String(stored.companyId)).toBe(String(companyB._id));
+    expect(stored.status).toBe("revoked");
+    expect(stored.deletedAt).toBeTruthy();
+    expect(stored.accessToken).toBeUndefined();
+    expect(stored.refreshToken).toBeUndefined();
+
+    const audit = await AuditLog.findOne({
+      action: "admin.social_account.deleted",
+      resourceId: String(accountB._id),
+    }).lean();
+    expect(audit).toBeTruthy();
+    expect(String(audit.companyId)).toBe(String(companyB._id));
+    expect(String(audit.actorUserId)).toBe(String(admin._id));
+  });
+
+  it("deletes Telegram connections through the admin endpoint and audits the company", async () => {
+    const telegram = await TelegramConnection.findOne({ companyId: companyA._id });
+    await request(app)
+      .delete(`/api/admin/social-accounts/${telegram._id}`)
+      .set(auth(tokens.admin))
+      .send({ confirm: true })
+      .expect(200);
+
+    expect(await TelegramConnection.findById(telegram._id)).toBeNull();
+    const audit = await AuditLog.findOne({
+      action: "admin.telegram_connection.deleted",
+      resourceId: String(telegram._id),
+    }).lean();
+    expect(audit).toBeTruthy();
+    expect(String(audit.companyId)).toBe(String(companyA._id));
   });
 });

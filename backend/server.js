@@ -24,6 +24,8 @@ const notificationRoutes = require("./routes/notificationRoutes");
 const mediaRoutes = require("./routes/mediaRoutes");
 const mediaFolderRoutes = require("./routes/mediaFolderRoutes");
 const { initializeStorage } = require("./services/storageService");
+const swaggerOptions = require("./swagger");
+const setUploadResponseHeaders = require("./utils/uploadResponseHeaders");
 const {
   startSecurityScheduler,
   stopSecurityScheduler,
@@ -57,7 +59,10 @@ app.use(express.json());
 // Serve uploaded files statically
 const path = require("path");
 const uploadDir = process.env.UPLOAD_DIR || path.join(__dirname, "uploads");
-app.use("/uploads", express.static(uploadDir));
+app.use(
+  "/uploads",
+  express.static(uploadDir, { setHeaders: setUploadResponseHeaders })
+);
 
 // Home route
 app.get("/", (req, res) => {
@@ -73,6 +78,13 @@ app.get("/api/health", (req, res) => {
     success: true,
     message: "Server is healthy",
   });
+});
+
+// The Swagger packages are not installed in this project. Serve the existing
+// OpenAPI definition as JSON without adding a runtime dependency or altering
+// any API routes.
+app.get(["/api-docs", "/api-docs/openapi.json"], (req, res) => {
+  res.json(swaggerOptions.swaggerDefinition);
 });
 
 app.use("/api/auth", authRoutes);
@@ -151,4 +163,8 @@ const startServer = async () => {
   }
 };
 
-startServer();
+if (require.main === module) {
+  startServer();
+}
+
+module.exports = app;
